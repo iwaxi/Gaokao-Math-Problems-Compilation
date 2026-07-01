@@ -1,0 +1,230 @@
+\chapter{三题独立排版（含答案）}
+
+\section{射线标号函数}
+
+\begin{problem}
+设函数 \(f:(0,+\infty)\to(0,+\infty)\). 对任意 \(k>0\)，定义 \(R_k=\{x>0\mid f\left(x\right)=kx\}\). 若每个 \(R_k\) 至多含有一个元素，则称 \(f\) 具有“射线可辨性”；若每个 \(R_k\) 恰含有一个元素，则称 \(f\) 具有“完全射线可辨性”.
+
+\begin{enumerate}
+\item 分别判断 \(f_1\left(x\right)=x^2+1\)，\(f_2\left(x\right)=\frac1x\) 是否具有射线可辨性；若具有，是否具有完全射线可辨性.
+
+\item 令 \(\varphi\left(x\right)=\frac{f\left(x\right)}x\). 证明：
+
+\begin{enumerate}
+\item \(f\) 具有射线可辨性，当且仅当 \(\varphi\) 是一一对应于其值域的函数；
+
+\item \(f\) 具有完全射线可辨性，当且仅当 \(\varphi\) 是 \((0,+\infty)\) 到 \((0,+\infty)\) 的一一对应.
+\end{enumerate}
+
+\item 设 \(f\) 具有完全射线可辨性，记 \(R_k\) 中的唯一元素为 \(x_k\). 证明下列两个条件等价：
+
+\begin{circlelist}
+\item \(f\left(x\right)f\left(\frac1x\right)=1\)（\(x>0\)）；
+
+\item \(x_kx_{1/k}=1\)（\(k>0\)）.
+\end{circlelist}
+
+并由此证明 \(x_1=1\). 最后，构造一个满足条件 \(\circled{1}\) 的完全射线可辨函数，使 \(f\left(x\right)\) 和 \(\frac{f\left(x\right)}x\) 都不是单调函数.
+\end{enumerate}
+
+\end{problem}
+
+\begin{solution}
+（1）对 \(f_1\left(x\right)=x^2+1\)，方程 \(x^2+1=kx\)，即 \(x^2-kx+1=0\). 例如取 \(k=3\)，方程有两个不同的正根 \(\frac{3-\sqrt5}{2}\)，\(\frac{3+\sqrt5}{2}\). 所以
+\[
+\boxed{f_1\text{ 不具有射线可辨性}}
+\]
+
+对 \(f_2\left(x\right)=1/x\)，方程 \(\frac1x=kx\) 有唯一正根 \(x=\frac1{\sqrt k}\). 所以对每个 \(k>0\)，\(R_k\) 恰有一个元素. 因此
+\[
+\boxed{f_2\text{ 具有完全射线可辨性}}
+\]
+
+（2）因为 \(f\left(x\right)=kx\iff \frac{f\left(x\right)}x=k\iff \varphi\left(x\right)=k\)，所以每个 \(k\) 至多对应一个 \(x\)，等价于 \(\varphi\) 不会在两个不同自变量处取得相同值；每个 \(k>0\) 恰对应一个 \(x\)，等价于 \(\varphi\) 既一一对应，又能取遍全部正实数. 结论成立.
+
+（3）先证明 \(\circled{1}\) 推出 \(\circled{2}\). 由 \(f\left(x_k\right)=kx_k\) 和条件 \(\circled{1}\)，
+\[
+f\left(\frac1{x_k}\right)=\frac1{f\left(x_k\right)}=\frac1{kx_k}=\frac1k\cdot\frac1{x_k}
+\]
+
+所以 \(\frac1{x_k}\) 是方程 \(f\left(x\right)=\frac1k x\) 的解. 由于该方程正解唯一，\(x_{1/k}=\frac1{x_k}\)，故 \(x_kx_{1/k}=1\).
+
+再证明 \(\circled{2}\) 推出 \(\circled{1}\). 任取 \(x>0\)，令 \(k=\frac{f\left(x\right)}x\). 则 \(x\in R_k\)，由唯一性，\(x=x_k\). 条件 \(\circled{2}\) 给出 \(\frac1x=\frac1{x_k}=x_{1/k}\). 因此
+\[
+f\left(\frac1x\right)=\frac1k\cdot\frac1x=\frac1{kx}=\frac1{f\left(x\right)}
+\]
+
+所以 \(f\left(x\right)f\left(\frac1x\right)=1\). 两条件等价.
+
+取 \(k=1\)，由 \(x_1x_1=1\) 及 \(x_1>0\)，得到
+\[
+\boxed{x_1=1}
+\]
+
+下面构造所需函数. 先定义
+\[
+\varphi\left(x\right)=
+\begin{cases}
+3,&x=2,\\
+2,&x=3,\\
+\dfrac13,&x=\dfrac12,\\
+\dfrac12,&x=\dfrac13,\\
+x,&\text{其他 }x>0.
+\end{cases}
+\]
+
+这相当于交换 \(2,3\) 的函数值，同时交换 \(\frac12,\frac13\) 的函数值. 因此 \(\varphi\) 仍是一一对应，并且取遍全部正实数. 同时有 \(\varphi\left(\frac1x\right)=\frac1{\varphi\left(x\right)}\). 令 \(f\left(x\right)=x\varphi\left(x\right)\)，则
+\[
+f\left(x\right)f\left(\frac1x\right)=x\varphi\left(x\right)\cdot\frac1x\varphi\left(\frac1x\right)=1
+\]
+
+又因为 \(\varphi\) 是正实数上的一一对应，所以 \(f\) 具有完全射线可辨性. \(\varphi\) 不是单调函数，因为 \(2<3\)，而 \(\varphi\left(2\right)=3>\varphi\left(3\right)=2\). \(f\) 也不是单调函数：由 \(f\left(\frac52\right)=\frac{25}{4}>6=f\left(3\right)\) 且 \(\frac52<3\)，知 \(f\) 不是单调递增函数；由 \(f\left(1\right)=1<f\left(\frac32\right)=\frac94\)，知 \(f\) 也不是单调递减函数.
+\end{solution}
+
+\clearpage
+\section{等弯函数}
+
+\begin{problem}
+对定义在 \(\R\) 上的函数 \(f\left(x\right)\)，给定 \(h>0\)，定义 \(\Delta_hf\left(x\right)=f\left(x+h\right)+f\left(x-h\right)-2f\left(x\right)\). 若对于每一个 \(h>0\)，\(\Delta_hf\left(x\right)\) 的值与 \(x\) 无关，则称 \(f\) 为“等弯函数”. 也就是说，对每个 \(h>0\)，存在实数 \(q\left(h\right)\)，使 \(f\left(x+h\right)+f\left(x-h\right)-2f\left(x\right)=q\left(h\right)\)（\(x\in\R\)）.
+
+\begin{enumerate}
+\item 若 \(f\left(x\right)=ax^4+bx^3+cx^2+dx+e\)，求 \((a,b)\) 满足什么条件时，\(f\) 是等弯函数，并求此时的 \(q\left(h\right)\).
+
+\item 设 \(f\) 是等弯函数. 固定 \(x\in\R\)、\(h>0\)，令 \(u_n=f\left(x+nh\right)\)（\(n\in\Z\)）. 证明 \(u_n=u_0+\frac n2\left(u_1-u_{-1}\right)+\frac{n^2}{2}q\left(h\right)\)，并证明对于任意正整数 \(n\)，\(q\left(nh\right)=n^2q\left(h\right)\).
+
+\item 设 \(Q_f=\{q\left(h\right)\mid h>0\}\). 证明下列两个条件等价：
+
+\begin{circlelist}
+\item \(Q_f\) 是有界集合；
+
+\item \(f\left(x+y\right)=f\left(x\right)+f\left(y\right)-f\left(0\right)\)（\(x,y\in\R\)）.
+\end{circlelist}
+
+若上述条件成立，且 \(f\) 的值域是有界集合，证明 \(f\) 是常值函数.
+\end{enumerate}
+
+\end{problem}
+
+\begin{solution}
+（1）有 \((x+h)^4+(x-h)^4-2x^4=12x^2h^2+2h^4\)，\((x+h)^3+(x-h)^3-2x^3=6xh^2\)，\((x+h)^2+(x-h)^2-2x^2=2h^2\). 所以
+\[
+\Delta_hf\left(x\right)=a\left(12x^2h^2+2h^4\right)+6bxh^2+2ch^2
+\]
+
+该式与 \(x\) 无关，当且仅当 \(a=0\)，\(b=0\). 此时
+\[
+\boxed{q\left(h\right)=2ch^2}
+\]
+
+（2）由等弯条件，\(u_{n+1}+u_{n-1}-2u_n=q\left(h\right)\)，即数列 \((u_n)\) 的二阶差恒定. 构造 \(v_n=u_0+\frac n2\left(u_1-u_{-1}\right)+\frac{n^2}{2}q\left(h\right)\). 容易验证 \(v_{n+1}+v_{n-1}-2v_n=q\left(h\right)\)，且 \(v_{-1}=u_{-1}\)，\(v_0=u_0\)，\(v_1=u_1\). 由递推关系可逐项得到 \(u_n=v_n\)，所以
+\[
+u_n=u_0+\frac n2\left(u_1-u_{-1}\right)+\frac{n^2}{2}q\left(h\right)
+\]
+
+将 \(n\) 和 \(-n\) 对应的两式相加，得 \(u_n+u_{-n}-2u_0=n^2q\left(h\right)\). 左边就是 \(f\left(x+nh\right)+f\left(x-nh\right)-2f\left(x\right)=q\left(nh\right)\). 因此
+\[
+\boxed{q\left(nh\right)=n^2q\left(h\right)}
+\]
+
+（3）先证明 \(\circled{1}\) 推出 \(\circled{2}\). 假设 \(Q_f\) 有界. 固定任意 \(h>0\). 若 \(q\left(h\right)\neq0\)，则 \(q\left(nh\right)=n^2q\left(h\right)\). 取足够大的正整数 \(n\)，\(\left|n^2q\left(h\right)\right|\) 可以大于任意给定的正数，这与 \(Q_f\) 有界矛盾. 所以对所有 \(h>0\)，\(q\left(h\right)=0\). 于是 \(f\left(x+h\right)+f\left(x-h\right)=2f\left(x\right)\).
+
+任取 \(u,v\in\R\). 当 \(u\neq v\) 时，令 \(x=\frac{u+v}{2}\)，\(h=\frac{|u-v|}{2}\)，得到 \(f\left(u\right)+f\left(v\right)=2f\left(\frac{u+v}{2}\right)\). 令 \(g\left(x\right)=f\left(x\right)-f\left(0\right)\)，则 \(g\left(0\right)=0\)，且 \(g\left(u\right)+g\left(v\right)=2g\left(\frac{u+v}{2}\right)\). 取 \(v=0\)、\(u=2x\)，得 \(g\left(2x\right)=2g\left(x\right)\). 因此
+\[
+g\left(x+y\right)=2g\left(\frac{x+y}{2}\right)=g\left(x\right)+g\left(y\right)
+\]
+
+即 \(f\left(x+y\right)-f\left(0\right)=\left[f\left(x\right)-f\left(0\right)\right]+\left[f\left(y\right)-f\left(0\right)\right]\). 整理得
+\[
+\boxed{f\left(x+y\right)=f\left(x\right)+f\left(y\right)-f\left(0\right)}
+\]
+
+再证明 \(\circled{2}\) 推出 \(\circled{1}\). 若 \(f\left(x+y\right)=f\left(x\right)+f\left(y\right)-f\left(0\right)\)，则 \(f\left(x+h\right)=f\left(x\right)+f\left(h\right)-f\left(0\right)\)，\(f\left(x-h\right)=f\left(x\right)+f\left(-h\right)-f\left(0\right)\). 又由 \(f\left(h\right)+f\left(-h\right)=2f\left(0\right)\)，可得 \(f\left(x+h\right)+f\left(x-h\right)-2f\left(x\right)=0\). 所以 \(Q_f=\{0\}\)，当然有界.
+
+最后，若 \(f\) 的值域有界，则 \(g\left(x\right)=f\left(x\right)-f\left(0\right)\) 也有界. 而 \(g\left(nx\right)=ng\left(x\right)\)（\(n\in\N^*\)）. 若存在 \(x_0\) 使 \(g\left(x_0\right)\neq0\)，则 \(\left|g\left(nx_0\right)\right|=n\left|g\left(x_0\right)\right|\) 可以任意大，与 \(g\) 有界矛盾. 因此 \(g\left(x\right)=0\)（\(x\in\R\)），所以
+\[
+\boxed{f\left(x\right)\equiv f\left(0\right)}
+\]
+\end{solution}
+
+\clearpage
+\section{同终函数与后继集合}
+
+\begin{problem}
+设函数 \(f:\R\to(0,+\infty)\)，并定义 \(E_f\left(x\right)=x+f\left(x\right)\). 若对于任意 \(x,y\in\R\)，只要 \(x<y<E_f\left(x\right)\)，就有 \(E_f\left(y\right)=E_f\left(x\right)\)，则称 \(f\) 为“同终函数”. 定义 \(f\) 的终点集合为 \(B_f=\{E_f\left(x\right)\mid x\in\R\}\).
+
+\begin{enumerate}
+\item 对每个整数 \(n\)，当 \(n\leq x<n+1\) 时，定义 \(f\left(x\right)=n+1-x\). 证明 \(f\) 是同终函数，并求 \(f\) 的值域及终点集合 \(B_f\).
+
+\item 设 \(f\) 是任意同终函数. 证明：
+
+\begin{enumerate}
+\item 对任意 \(x\in\R\) 及 \(0<t<f\left(x\right)\)，\(f\left(x+t\right)=f\left(x\right)-t\)；
+
+\item 对任意 \(x\in\R\)，\(B_f\cap\left(x,E_f\left(x\right)\right)=\varnothing\)；
+
+\item \(E_f\left(x\right)\) 是集合 \(B_f\cap\left(x,+\infty\right)\) 中的最小元素.
+\end{enumerate}
+
+\item 称集合 \(B\subseteq\R\) 为“可接续集合”，如果它满足：
+
+\begin{enumerate}
+\item 对每个 \(x\in\R\)，集合 \(B\cap\left(x,+\infty\right)\) 都有最小元素，记为 \(s_B\left(x\right)\)；
+
+\item 对每个 \(b\in B\)，都存在 \(r<b\)，使 \(B\cap\left(r,b\right)=\varnothing\).
+\end{enumerate}
+
+证明：
+
+\begin{enumerate}
+\item 任意同终函数的终点集合 \(B_f\) 都是可接续集合；
+
+\item 对任意可接续集合 \(B\)，函数 \(f_B\left(x\right)=s_B\left(x\right)-x\) 是同终函数，且它的终点集合恰好为 \(B\)；
+
+\item 若两个同终函数的终点集合相同，则这两个函数相同.
+\end{enumerate}
+\end{enumerate}
+
+\end{problem}
+
+\begin{solution}
+（1）当 \(n\leq x<n+1\) 时，\(E_f\left(x\right)=x+f\left(x\right)=n+1\). 若 \(x<y<E_f\left(x\right)=n+1\)，则 \(x,y\) 同属于区间 \([n,n+1)\)，所以 \(E_f\left(y\right)=n+1=E_f\left(x\right)\). 故 \(f\) 是同终函数.
+
+在每个区间 \([n,n+1)\) 上，\(f\left(x\right)=n+1-x\)，所以 \(0<f\left(x\right)\leq1\)，并且 \((0,1]\) 中每个数都可以取得. 因此值域为
+\[
+\boxed{(0,1]}
+\]
+
+又因为 \(E_f\left(x\right)=n+1\)，所有终点恰为整数，所以
+\[
+\boxed{B_f=\Z}
+\]
+
+（2）若 \(0<t<f\left(x\right)\)，则 \(x<x+t<x+f\left(x\right)=E_f\left(x\right)\). 由同终条件，\(E_f\left(x+t\right)=E_f\left(x\right)\)，因此 \(x+t+f\left(x+t\right)=x+f\left(x\right)\)，得到
+\[
+\boxed{f\left(x+t\right)=f\left(x\right)-t}
+\]
+
+下面证明 \(B_f\cap\left(x,E_f\left(x\right)\right)=\varnothing\). 反设存在 \(b\in B_f\)，使 \(x<b<E_f\left(x\right)\). 由于 \(b\in B_f\)，存在 \(z\in\R\)，使 \(E_f\left(z\right)=b\)，并且因为 \(f\left(z\right)>0\)，有 \(z<b\). 分两种情况：若 \(z<x\)，则 \(z<x<E_f\left(z\right)=b\)，由同终条件，\(E_f\left(x\right)=E_f\left(z\right)=b\)，与 \(b<E_f\left(x\right)\) 矛盾；若 \(z\geq x\)，则 \(z\neq x\)，否则 \(b=E_f\left(x\right)\)，所以 \(x<z<b<E_f\left(x\right)\). 由同终条件，\(E_f\left(z\right)=E_f\left(x\right)\)，又与 \(E_f\left(z\right)=b<E_f\left(x\right)\) 矛盾. 所以
+\[
+\boxed{B_f\cap\left(x,E_f\left(x\right)\right)=\varnothing}
+\]
+
+又因为 \(E_f\left(x\right)\in B_f\)，\(E_f\left(x\right)>x\)，并且在 \(x\) 与 \(E_f\left(x\right)\) 之间没有其他终点，所以
+\[
+\boxed{E_f\left(x\right)=\min\left(B_f\cap\left(x,+\infty\right)\right)}
+\]
+
+（3）先设 \(f\) 是同终函数. 由第（2）问，对每个 \(x\)，\(E_f\left(x\right)=\min\left(B_f\cap\left(x,+\infty\right)\right)\)，所以可接续集合的第一个条件成立. 再任取 \(b\in B_f\). 存在 \(r\in\R\)，使 \(b=E_f\left(r\right)\). 由第（2）问，\(B_f\cap\left(r,b\right)=\varnothing\)，所以第二个条件也成立. 因此 \(B_f\) 是可接续集合.
+
+反过来，设 \(B\) 是可接续集合，定义 \(f_B\left(x\right)=s_B\left(x\right)-x\). 因为 \(s_B\left(x\right)>x\)，所以 \(f_B\left(x\right)>0\)，并且 \(E_{f_B}\left(x\right)=x+f_B\left(x\right)=s_B\left(x\right)\). 若 \(x<y<E_{f_B}\left(x\right)=s_B\left(x\right)\)，由于 \(s_B\left(x\right)\) 是大于 \(x\) 的最小 \(B\) 中元素，所以在 \(\left(x,s_B\left(x\right)\right)\) 内没有 \(B\) 中元素. 因此在 \(\left(y,s_B\left(x\right)\right)\) 内也没有 \(B\) 中元素，而 \(s_B\left(x\right)>y\)，所以 \(s_B\left(x\right)\) 同样是大于 \(y\) 的最小 \(B\) 中元素，即 \(s_B\left(y\right)=s_B\left(x\right)\). 于是 \(E_{f_B}\left(y\right)=E_{f_B}\left(x\right)\). 故 \(f_B\) 是同终函数.
+
+下面证明它的终点集合是 \(B\). 显然 \(E_{f_B}\left(x\right)=s_B\left(x\right)\in B\)，所以 \(B_{f_B}\subseteq B\). 任取 \(b\in B\). 由可接续集合的第二个条件，存在 \(r<b\)，使 \(B\cap\left(r,b\right)=\varnothing\). 因此 \(b\) 就是大于 \(r\) 的最小 \(B\) 中元素，即 \(s_B\left(r\right)=b\). 于是 \(b=E_{f_B}\left(r\right)\in B_{f_B}\)，所以 \(B\subseteq B_{f_B}\). 因此
+\[
+\boxed{B_{f_B}=B}
+\]
+
+最后，若两个同终函数 \(f,g\) 有相同终点集合 \(B\)，由第（2）问，\(x+f\left(x\right)=s_B\left(x\right)\)，\(x+g\left(x\right)=s_B\left(x\right)\). 所以 \(f\left(x\right)=g\left(x\right)\)（\(x\in\R\)），即
+\[
+\boxed{f=g}
+\]
+\end{solution}
