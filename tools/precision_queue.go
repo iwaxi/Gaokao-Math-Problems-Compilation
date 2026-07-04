@@ -792,13 +792,20 @@ func writePrecisionManifest(path string, rows []precisionManifestRow) error {
 		}
 		lines = append(lines, strings.Join([]string{
 			row.ContentPath,
-			row.SourcePDF,
-			row.Status,
-			row.Reason,
-			row.AgentID,
-		}, "\t"))
+				row.SourcePDF,
+				row.Status,
+				row.Reason,
+				precisionManifestField(row.AgentID),
+			}, "\t"))
 	}
 	return writePrecisionLines(path, lines)
+}
+
+func precisionManifestField(value string) string {
+	if value == "" {
+		return "-"
+	}
+	return value
 }
 
 func writePrecisionLines(path string, lines []string) error {

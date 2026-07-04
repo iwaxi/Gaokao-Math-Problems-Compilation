@@ -135,7 +135,7 @@ function parsePrecisionManifest(text) {
       sourcePdf: fields[1],
       status: fields[2],
       reason: fields[3] || "",
-      agentId: fields[4] || "",
+      agentId: fields[4] === "-" ? "" : fields[4] || "",
     });
   });
   return rows;
