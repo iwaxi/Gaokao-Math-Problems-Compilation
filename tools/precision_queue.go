@@ -17,6 +17,7 @@ type precisionQueueOptions struct {
 	PassedPath   string
 	FreshPath    string
 	BlockedPath  string
+	ManifestPath string
 	MaxActive    int
 	Limit        int
 	StaleMinutes int
@@ -27,6 +28,7 @@ type precisionQueuePlan struct {
 	ActiveCount int
 	FreeSlots   int
 	Candidates  []precisionQueueCandidate
+	Manifest    []precisionManifestRow
 	Errors      []string
 	Warnings    []string
 }
@@ -37,12 +39,21 @@ type precisionQueueCandidate struct {
 	Reason      string
 }
 
+type precisionManifestRow struct {
+	ContentPath string
+	SourcePDF   string
+	Status      string
+	Reason      string
+	AgentID     string
+}
+
 func main() {
 	worklistPath := flag.String("worklist", "tmp/precision_worklist_old_to_new.tsv", "old-to-new precision worklist TSV")
 	activePath := flag.String("active", ".codex/precision/precision_active_known.tsv", "active agent TSV")
 	passedPath := flag.String("passed", ".codex/precision/precision_passed.tsv", "passed file TSV")
 	freshPath := flag.String("fresh", ".codex/precision/precision_fresh_review_queue.tsv", "fresh-review queue TSV")
 	blockedPath := flag.String("blocked", ".codex/precision/precision_blocked.tsv", "blocked file TSV")
+	manifestPath := flag.String("manifest", ".codex/precision/precision_manifest.tsv", "projected precision manifest TSV")
 	riskPath := flag.String("risk", ".codex/precision/precision_structural_risks.tsv", "structural risk TSV")
 	eventPath := flag.String("event-file", ".codex/precision/precision_events.tsv", "precision queue event TSV to apply before planning")
 	maxActive := flag.Int("max-active", 32, "maximum active subagents")
@@ -71,6 +82,7 @@ func main() {
 		PassedPath:   *passedPath,
 		FreshPath:    *freshPath,
 		BlockedPath:  *blockedPath,
+		ManifestPath: *manifestPath,
 		MaxActive:    *maxActive,
 		Limit:        *limit,
 		StaleMinutes: *staleMinutes,
@@ -89,6 +101,12 @@ func main() {
 	for _, candidate := range plan.Candidates {
 		fmt.Printf("%s\t%s\t%s\n", candidate.ContentPath, candidate.SourcePDF, candidate.Reason)
 	}
+	if *manifestPath != "" {
+		if err := writePrecisionManifest(*manifestPath, plan.Manifest); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+	}
 	if len(plan.Errors) > 0 {
 		os.Exit(1)
 	}
@@ -102,11 +120,11 @@ func buildPrecisionQueuePlan(opts precisionQueueOptions) (precisionQueuePlan, er
 	if err != nil {
 		return precisionQueuePlan{}, err
 	}
-	passed, err := readPrecisionPathSet(opts.PassedPath)
+	passed, err := readPrecisionPathReasonMap(opts.PassedPath)
 	if err != nil {
 		return precisionQueuePlan{}, err
 	}
-	blocked, err := readPrecisionPathSet(opts.BlockedPath)
+	blocked, err := readPrecisionPathReasonMap(opts.BlockedPath)
 	if err != nil {
 		return precisionQueuePlan{}, err
 	}
@@ -145,10 +163,10 @@ func buildPrecisionQueuePlan(opts precisionQueueOptions) (precisionQueuePlan, er
 		if activePaths[row.path] {
 			errors = append(errors, "duplicate_active_content_path="+row.path)
 		}
-		if passed[row.path] {
+		if _, ok := passed[row.path]; ok {
 			errors = append(errors, "passed_file_still_active="+row.path)
 		}
-		if blocked[row.path] {
+		if _, ok := blocked[row.path]; ok {
 			errors = append(errors, "blocked_file_still_active="+row.path)
 		}
 		if freshPaths[row.path] {
@@ -189,7 +207,9 @@ func buildPrecisionQueuePlan(opts precisionQueueOptions) (precisionQueuePlan, er
 		if len(candidates) >= limit {
 			return
 		}
-		if candidate.ContentPath == "" || activePaths[candidate.ContentPath] || passed[candidate.ContentPath] || blocked[candidate.ContentPath] {
+		_, alreadyPassed := passed[candidate.ContentPath]
+		_, alreadyBlocked := blocked[candidate.ContentPath]
+		if candidate.ContentPath == "" || activePaths[candidate.ContentPath] || alreadyPassed || alreadyBlocked {
 			return
 		}
 		for _, existing := range candidates {
@@ -218,6 +238,7 @@ func buildPrecisionQueuePlan(opts precisionQueueOptions) (precisionQueuePlan, er
 		ActiveCount: len(activeRows),
 		FreeSlots:   freeSlots,
 		Candidates:  candidates,
+		Manifest:    buildPrecisionManifestRows(workRows, freshRows, activeRows, passed, blocked),
 		Errors:      errors,
 		Warnings:    warnings,
 	}, nil
@@ -289,6 +310,26 @@ func readPrecisionPathSet(path string) (map[string]bool, error) {
 		if fields[0] != "" {
 			paths[fields[0]] = true
 		}
+	}
+	return paths, nil
+}
+
+func readPrecisionPathReasonMap(path string) (map[string]string, error) {
+	lines, err := readPrecisionLines(path)
+	if err != nil {
+		return nil, err
+	}
+	paths := map[string]string{}
+	for _, line := range lines {
+		fields := strings.Split(line, "\t")
+		if fields[0] == "" {
+			continue
+		}
+		reason := ""
+		if len(fields) > 1 {
+			reason = fields[1]
+		}
+		paths[fields[0]] = reason
 	}
 	return paths, nil
 }
@@ -669,6 +710,93 @@ func writeFreshPrecisionRows(path string, rows []precisionQueueCandidate) error 
 		}
 		seen[row.ContentPath] = true
 		lines = append(lines, row.ContentPath+"\t"+row.SourcePDF+"\t"+row.Reason)
+	}
+	return writePrecisionLines(path, lines)
+}
+
+func buildPrecisionManifestRows(workRows []precisionQueueCandidate, freshRows []precisionQueueCandidate, activeRows []activePrecisionRow, passed map[string]string, blocked map[string]string) []precisionManifestRow {
+	sourceByPath := map[string]string{}
+	order := []string{}
+	addPath := func(path string) {
+		if path == "" {
+			return
+		}
+		if _, ok := sourceByPath[path]; !ok {
+			order = append(order, path)
+		}
+	}
+	for _, row := range workRows {
+		addPath(row.ContentPath)
+		sourceByPath[row.ContentPath] = row.SourcePDF
+	}
+	freshByPath := map[string]precisionQueueCandidate{}
+	for _, row := range freshRows {
+		addPath(row.ContentPath)
+		freshByPath[row.ContentPath] = row
+		if sourceByPath[row.ContentPath] == "" {
+			sourceByPath[row.ContentPath] = row.SourcePDF
+		}
+	}
+	activeByPath := map[string]string{}
+	for _, row := range activeRows {
+		addPath(row.path)
+		activeByPath[row.path] = row.id
+	}
+	for path := range passed {
+		addPath(path)
+	}
+	for path := range blocked {
+		addPath(path)
+	}
+
+	rows := make([]precisionManifestRow, 0, len(order))
+	for _, path := range order {
+		status := "unprocessed"
+		reason := "stage1_audit_retypeset"
+		agentID := ""
+		if row, ok := freshByPath[path]; ok {
+			status = "processing"
+			reason = row.Reason
+			if sourceByPath[path] == "" {
+				sourceByPath[path] = row.SourcePDF
+			}
+		}
+		if passReason, ok := passed[path]; ok {
+			status = "completed"
+			reason = passReason
+		}
+		if id, ok := activeByPath[path]; ok {
+			status = "processing"
+			agentID = id
+		}
+		if blockReason, ok := blocked[path]; ok {
+			status = "unprocessed"
+			reason = blockReason
+		}
+		rows = append(rows, precisionManifestRow{
+			ContentPath: path,
+			SourcePDF:   sourceByPath[path],
+			Status:      status,
+			Reason:      reason,
+			AgentID:     agentID,
+		})
+	}
+	return rows
+}
+
+func writePrecisionManifest(path string, rows []precisionManifestRow) error {
+	lines := []string{"content_path\tsource_pdf\tstatus\treason\tagent_id"}
+	for _, row := range rows {
+		if row.ContentPath == "" {
+			continue
+		}
+		lines = append(lines, strings.Join([]string{
+			row.ContentPath,
+			row.SourcePDF,
+			row.Status,
+			row.Reason,
+			row.AgentID,
+		}, "\t"))
 	}
 	return writePrecisionLines(path, lines)
 }

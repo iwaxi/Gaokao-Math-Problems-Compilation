@@ -1,16 +1,16 @@
 const SOURCES = {
   events: "../../.codex/precision/precision_events.tsv",
   activeKnown: "../../.codex/precision/precision_active_known.tsv",
+  manifest: "../../.codex/precision/precision_manifest.tsv",
   agentNames: "../../.codex/precision/precision_agent_names.tsv",
   hookActions: "../../.codex/precision/precision_hook_actions.md",
   rules: "../../AGENTS.md",
-  contentRoot: "../../content/",
 };
 
 const FALLBACK_RULES = {
   maxThreads: 32,
   model: "gpt-5.4-mini",
-  effort: "xhigh",
+  effort: "medium",
 };
 
 const state = {
@@ -116,35 +116,29 @@ function parseAgentNames(text) {
   return names;
 }
 
-function parseDirectoryLinks(html) {
-  const doc = new DOMParser().parseFromString(html, "text/html");
-  return Array.from(doc.querySelectorAll("a"))
-    .map((link) => link.getAttribute("href") || "")
-    .filter(Boolean);
-}
-
-function cleanHrefSegment(href) {
-  return decodeURIComponent(href).replace(/[?#].*$/, "");
-}
-
-async function loadPaperCatalog() {
-  const rootHtml = await fetchText(SOURCES.contentRoot);
-  const yearDirs = parseDirectoryLinks(rootHtml)
-    .map(cleanHrefSegment)
-    .filter((href) => /^\d{4}\/$/.test(href));
-
-  const perYear = await Promise.all(
-    yearDirs.map(async (yearDir) => {
-      const html = await fetchText(`${SOURCES.contentRoot}${yearDir}`);
-      const year = yearDir.replace(/\/$/, "");
-      return parseDirectoryLinks(html)
-        .map(cleanHrefSegment)
-        .filter((href) => /^[^/]+\.tex$/.test(href))
-        .map((file) => `content/${year}/${file}`);
-    }),
-  );
-
-  return new Set(perYear.flat());
+function parsePrecisionManifest(text) {
+  const rows = [];
+  text.split(/\r?\n/).forEach((line, index) => {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      return;
+    }
+    const fields = trimmed.split("\t");
+    if (index === 0 && fields[0] === "content_path") {
+      return;
+    }
+    if (fields.length < 3) {
+      return;
+    }
+    rows.push({
+      contentPath: fields[0],
+      sourcePdf: fields[1],
+      status: fields[2],
+      reason: fields[3] || "",
+      agentId: fields[4] || "",
+    });
+  });
+  return rows;
 }
 
 function uuidV7Date(agentId) {
@@ -192,7 +186,6 @@ function parseEvents(text, rules) {
   const lastActivationByPath = new Map();
   const roundsByPath = new Map();
   const statusByPath = new Map();
-  const paperStatus = new Map();
   const eventRows = [];
 
   text.split(/\r?\n/).forEach((line, index) => {
@@ -221,7 +214,6 @@ function parseEvents(text, rules) {
       };
       activations.push(activation);
       lastActivationByPath.set(contentPath, activation);
-      paperStatus.set(contentPath, "processing");
       active.set(agentId, activation);
       return;
     }
@@ -241,17 +233,7 @@ function parseEvents(text, rules) {
           lastActivation.countableRound = false;
         }
       }
-      paperStatus.set(contentPath, kind === "pass" ? "processed" : "pending");
       return;
-    }
-
-    if (kind === "blocked" && fields.length >= 2) {
-      paperStatus.set(fields[1], "processing");
-      return;
-    }
-
-    if (kind === "fresh-remove" && fields.length >= 2) {
-      paperStatus.delete(fields[1]);
     }
   });
 
@@ -270,43 +252,26 @@ function parseEvents(text, rules) {
     eventRowCount: eventRows.length,
     roundsByPath,
     statusByPath,
-    paperStatus,
   };
 }
 
-function buildProgress(rows, paperStatus, catalogPaths) {
-  const processingPaths = new Set(rows.map((row) => row.contentPath));
-  const processedPaths = new Set();
-
-  paperStatus.forEach((status, contentPath) => {
-    if (status === "processed") {
-      processedPaths.add(contentPath);
-      return;
-    }
-    processingPaths.add(contentPath);
-  });
-
-  processingPaths.forEach((contentPath) => {
-    processedPaths.delete(contentPath);
-  });
-
-  const totalPaths = new Set(catalogPaths);
-  processedPaths.forEach((contentPath) => totalPaths.add(contentPath));
-  processingPaths.forEach((contentPath) => totalPaths.add(contentPath));
-
-  let pending = 0;
-  totalPaths.forEach((contentPath) => {
-    if (!processedPaths.has(contentPath) && !processingPaths.has(contentPath)) {
-      pending += 1;
+function buildProgress(manifestRows) {
+  const counts = {
+    completed: 0,
+    processing: 0,
+    unprocessed: 0,
+  };
+  manifestRows.forEach((row) => {
+    if (Object.prototype.hasOwnProperty.call(counts, row.status)) {
+      counts[row.status] += 1;
     }
   });
-
   return {
-    processed: processedPaths.size,
-    processing: processingPaths.size,
-    pending,
-    total: totalPaths.size,
-    catalog: catalogPaths.size,
+    processed: counts.completed,
+    processing: counts.processing,
+    pending: counts.unprocessed,
+    total: manifestRows.length,
+    catalog: manifestRows.length,
   };
 }
 
@@ -531,24 +496,25 @@ async function loadDashboard() {
   nodes.refreshBtn.disabled = true;
 
   try {
-    const [rulesText, eventsText, knownText, namesText, hookText] = await Promise.all([
+    const [rulesText, eventsText, knownText, manifestText, namesText, hookText] = await Promise.all([
       fetchText(SOURCES.rules, true),
       fetchText(SOURCES.events),
       fetchText(SOURCES.activeKnown, true),
+      fetchText(SOURCES.manifest),
       fetchText(SOURCES.agentNames, true),
       fetchText(SOURCES.hookActions, true),
     ]);
 
     const rules = parseRules(rulesText);
     const knownActive = parseKnownActive(knownText);
+    const manifestRows = parsePrecisionManifest(manifestText);
     const agentNames = parseAgentNames(namesText);
-    const paperCatalog = await loadPaperCatalog();
     const parsed = parseEvents(eventsText, rules);
     const rows = enrichRows(parsed.rows, knownActive, agentNames);
     const duplicateCount = new Set(rows.filter((row) => row.duplicate).map((row) => row.contentPath)).size;
     const activeCount = rows.length;
     const freeSlots = Math.max(0, rules.maxThreads - activeCount);
-    const progress = buildProgress(rows, parsed.paperStatus, paperCatalog);
+    const progress = buildProgress(manifestRows);
 
     state.rows = rows;
     state.stats = {

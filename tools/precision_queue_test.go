@@ -147,20 +147,68 @@ func TestBuildPrecisionQueuePlanWarnsAboutStaleActiveAgent(t *testing.T) {
 	writeTestFile(t, blocked, "")
 
 	plan, err := buildPrecisionQueuePlan(precisionQueueOptions{
-		WorklistPath:  worklist,
-		ActivePath:    active,
-		PassedPath:    passed,
-		FreshPath:     fresh,
-		BlockedPath:   blocked,
-		MaxActive:     32,
-		StaleMinutes:  30,
-		Now:           time.UnixMilli(1000000 + 31*60000),
+		WorklistPath: worklist,
+		ActivePath:   active,
+		PassedPath:   passed,
+		FreshPath:    fresh,
+		BlockedPath:  blocked,
+		MaxActive:    32,
+		StaleMinutes: 30,
+		Now:          time.UnixMilli(1000000 + 31*60000),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(plan.Warnings) != 1 || !strings.Contains(plan.Warnings[0], "stale_active_agent=") {
 		t.Fatalf("warnings = %#v, want stale active warning", plan.Warnings)
+	}
+}
+
+func TestBuildPrecisionQueuePlanBuildsManifest(t *testing.T) {
+	dir := t.TempDir()
+	worklist := filepath.Join(dir, "worklist.tsv")
+	active := filepath.Join(dir, "active.tsv")
+	passed := filepath.Join(dir, "passed.tsv")
+	fresh := filepath.Join(dir, "fresh.tsv")
+	blocked := filepath.Join(dir, "blocked.tsv")
+
+	writeTestFile(t, worklist, "year\torder\tcontent_path\tsource_pdf\ttitle\tscan_hits\tpriority\tstatus\tstage1\tstage2\tnext_action\n"+
+		"1952\t00\tcontent/done.tex\tsource/done.pdf\tdone\t0\t0\tready\tp\tp\tp\n"+
+		"1953\t00\tcontent/active.tex\tsource/active.pdf\tactive\t0\t0\tready\tp\tp\tp\n"+
+		"1954\t00\tcontent/fresh.tex\tsource/fresh.pdf\tfresh\t0\t0\tready\tp\tp\tp\n"+
+		"1955\t00\tcontent/new.tex\tsource/new.pdf\tnew\t0\t0\tready\tp\tp\tp\n")
+	writeTestFile(t, active, "agent-1\tcontent/active.tex\n")
+	writeTestFile(t, passed, "content/done.tex\tfresh_agent_final_pass\n")
+	writeTestFile(t, fresh, "content/fresh.tex\tsource/fresh.pdf\tchild_changed_requires_fresh_review\n")
+	writeTestFile(t, blocked, "")
+
+	plan, err := buildPrecisionQueuePlan(precisionQueueOptions{
+		WorklistPath: worklist,
+		ActivePath:   active,
+		PassedPath:   passed,
+		FreshPath:    fresh,
+		BlockedPath:  blocked,
+		MaxActive:    32,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := map[string]precisionManifestRow{}
+	for _, row := range plan.Manifest {
+		got[row.ContentPath] = row
+	}
+	if got["content/done.tex"].Status != "completed" {
+		t.Fatalf("done status = %q", got["content/done.tex"].Status)
+	}
+	if got["content/active.tex"].Status != "processing" || got["content/active.tex"].AgentID != "agent-1" {
+		t.Fatalf("active manifest row = %#v", got["content/active.tex"])
+	}
+	if got["content/fresh.tex"].Status != "processing" || got["content/fresh.tex"].Reason != "child_changed_requires_fresh_review" {
+		t.Fatalf("fresh manifest row = %#v", got["content/fresh.tex"])
+	}
+	if got["content/new.tex"].Status != "unprocessed" || got["content/new.tex"].Reason != "stage1_audit_retypeset" {
+		t.Fatalf("new manifest row = %#v", got["content/new.tex"])
 	}
 }
 
