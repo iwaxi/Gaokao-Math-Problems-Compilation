@@ -1253,12 +1253,34 @@ func countCircledMarkers(s string) int {
 }
 
 func containsUnitToken(s string) bool {
-	for _, unit := range []string{`cm`, `mm`, `km`, `m^2`, `cm^2`, `m²`, `cm²`, `\mathrm{cm`, `\text{ cm`, `\text{cm`} {
+	for _, unit := range []string{`\mathrm{cm`, `\mathrm{mm`, `\mathrm{km`, `\mathrm{m`, `\text{ cm`, `\text{cm`, `\text{ mm`, `\text{mm`, `\text{ km`, `\text{km`} {
 		if strings.Contains(s, unit) {
 			return true
 		}
 	}
+	for _, unit := range []string{"cm^2", "m^2", "cm²", "m²", "cm", "mm", "km", "m"} {
+		if containsASCIIUnitToken(s, unit) {
+			return true
+		}
+	}
 	return false
+}
+
+func containsASCIIUnitToken(s, unit string) bool {
+	for start := 0; ; {
+		idx := strings.Index(s[start:], unit)
+		if idx < 0 {
+			return false
+		}
+		idx += start
+		beforeOK := idx == 0 || !isASCIIAlpha(s[idx-1])
+		afterIdx := idx + len(unit)
+		afterOK := afterIdx >= len(s) || !isASCIIAlpha(s[afterIdx])
+		if beforeOK && afterOK {
+			return true
+		}
+		start = idx + 1
+	}
 }
 
 func hasRunePrefix(runes []rune, prefix string) bool {

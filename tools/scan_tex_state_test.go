@@ -314,6 +314,9 @@ func TestListAndUnitLayoutScans(t *testing.T) {
 	if containsUnitFillBlankLayout(`侧面积是 \fillinblank{}\(\mathrm{cm}^2\).`) {
 		t.Fatal("unit after fillinblank should not be reported")
 	}
+	if containsUnitFillBlankLayout(`已知 \(\sin^{2}\gamma = 1\)，最大值等于 \fillinblank{}.`) {
+		t.Fatal("tex command text should not be mistaken for a unit")
+	}
 	if !containsBareUnitText(`底面边长为 4 cm，侧面积为 3cm^2`) {
 		t.Fatal("bare text units should be reported")
 	}
