@@ -1,0 +1,604 @@
+const SOURCES = {
+  events: "../../.codex/precision/precision_events.tsv",
+  activeKnown: "../../.codex/precision/precision_active_known.tsv",
+  agentNames: "../../.codex/precision/precision_agent_names.tsv",
+  hookActions: "../../.codex/precision/precision_hook_actions.md",
+  rules: "../../AGENTS.md",
+  contentRoot: "../../content/",
+};
+
+const FALLBACK_RULES = {
+  maxThreads: 32,
+  model: "gpt-5.4-mini",
+  effort: "xhigh",
+};
+
+const state = {
+  rows: [],
+  stats: null,
+  query: "",
+  status: "all",
+  sort: "age",
+};
+
+const nodes = {
+  refreshBtn: document.getElementById("refreshBtn"),
+  copyBtn: document.getElementById("copyBtn"),
+  searchInput: document.getElementById("searchInput"),
+  statusFilter: document.getElementById("statusFilter"),
+  sortMode: document.getElementById("sortMode"),
+  activeCount: document.getElementById("activeCount"),
+  freeSlots: document.getElementById("freeSlots"),
+  overdueCount: document.getElementById("overdueCount"),
+  duplicateCount: document.getElementById("duplicateCount"),
+  progressTotal: document.getElementById("progressTotal"),
+  processedCount: document.getElementById("processedCount"),
+  processingCount: document.getElementById("processingCount"),
+  pendingCount: document.getElementById("pendingCount"),
+  processedBar: document.getElementById("processedBar"),
+  processingBar: document.getElementById("processingBar"),
+  pendingBar: document.getElementById("pendingBar"),
+  loadStatus: document.getElementById("loadStatus"),
+  ruleStatus: document.getElementById("ruleStatus"),
+  agentRows: document.getElementById("agentRows"),
+  eventsActiveCount: document.getElementById("eventsActiveCount"),
+  knownActiveCount: document.getElementById("knownActiveCount"),
+  eventRowCount: document.getElementById("eventRowCount"),
+  catalogCount: document.getElementById("catalogCount"),
+  loadedAt: document.getElementById("loadedAt"),
+  hookSummary: document.getElementById("hookSummary"),
+  diffSummary: document.getElementById("diffSummary"),
+};
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+async function fetchText(path, optional = false) {
+  try {
+    const response = await fetch(`${path}?v=${Date.now()}`, { cache: "no-store" });
+    if (!response.ok) {
+      throw new Error(`${response.status} ${response.statusText}`);
+    }
+    return await response.text();
+  } catch (error) {
+    if (optional) {
+      return "";
+    }
+    throw new Error(`${path}: ${error.message}`);
+  }
+}
+
+function parseRules(text) {
+  const modelEffort =
+    text.match(/`(gpt-[^`]+)`[^`]+`reasoning_effort=([^`]+)`/) ||
+    text.match(/`(gpt-[^`]+)`\s*xhigh/);
+  const maxThreads = text.match(/agents\.max_threads\s*=\s*(\d+)/);
+
+  return {
+    maxThreads: maxThreads ? Number(maxThreads[1]) : FALLBACK_RULES.maxThreads,
+    model: modelEffort?.[1] || FALLBACK_RULES.model,
+    effort: modelEffort?.[2] || FALLBACK_RULES.effort,
+  };
+}
+
+function parseKnownActive(text) {
+  const known = new Map();
+  text.split(/\r?\n/).forEach((line) => {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      return;
+    }
+    const fields = trimmed.split("\t");
+    if (fields.length >= 2) {
+      known.set(fields[0], fields[1]);
+    }
+  });
+  return known;
+}
+
+function parseAgentNames(text) {
+  const names = new Map();
+  text.split(/\r?\n/).forEach((line) => {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) {
+      return;
+    }
+    const fields = trimmed.split("\t");
+    if (fields.length >= 2) {
+      names.set(fields[0], fields[1]);
+    }
+  });
+  return names;
+}
+
+function parseDirectoryLinks(html) {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  return Array.from(doc.querySelectorAll("a"))
+    .map((link) => link.getAttribute("href") || "")
+    .filter(Boolean);
+}
+
+function cleanHrefSegment(href) {
+  return decodeURIComponent(href).replace(/[?#].*$/, "");
+}
+
+async function loadPaperCatalog() {
+  const rootHtml = await fetchText(SOURCES.contentRoot);
+  const yearDirs = parseDirectoryLinks(rootHtml)
+    .map(cleanHrefSegment)
+    .filter((href) => /^\d{4}\/$/.test(href));
+
+  const perYear = await Promise.all(
+    yearDirs.map(async (yearDir) => {
+      const html = await fetchText(`${SOURCES.contentRoot}${yearDir}`);
+      const year = yearDir.replace(/\/$/, "");
+      return parseDirectoryLinks(html)
+        .map(cleanHrefSegment)
+        .filter((href) => /^[^/]+\.tex$/.test(href))
+        .map((file) => `content/${year}/${file}`);
+    }),
+  );
+
+  return new Set(perYear.flat());
+}
+
+function uuidV7Date(agentId) {
+  const hex = String(agentId).replaceAll("-", "");
+  if (hex.length < 12) {
+    return null;
+  }
+  const millis = Number.parseInt(hex.slice(0, 12), 16);
+  if (!Number.isFinite(millis) || millis < 1_600_000_000_000) {
+    return null;
+  }
+  return new Date(millis);
+}
+
+function formatAge(startedAt) {
+  if (!startedAt) {
+    return "-";
+  }
+  const minutes = Math.max(0, Math.floor((Date.now() - startedAt.getTime()) / 60_000));
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  if (hours > 0) {
+    return `${hours}h ${rest}m`;
+  }
+  return `${minutes}m`;
+}
+
+function compactPaperName(contentPath) {
+  const parts = contentPath.split("/");
+  const file = parts.at(-1)?.replace(/\.tex$/, "") || contentPath;
+  const year = parts.length >= 2 ? parts[1] : "";
+  return year ? `${year} / ${file}` : file;
+}
+
+function isRateLimitRetry(kind, reason) {
+  if (kind === "pass") {
+    return false;
+  }
+  return /(^|[^0-9])429([^0-9]|$)|rate[_\s-]*limit|too many requests/i.test(reason);
+}
+
+function parseEvents(text, rules) {
+  const active = new Map();
+  const activations = [];
+  const lastActivationByPath = new Map();
+  const roundsByPath = new Map();
+  const statusByPath = new Map();
+  const paperStatus = new Map();
+  const eventRows = [];
+
+  text.split(/\r?\n/).forEach((line, index) => {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      return;
+    }
+    const fields = trimmed.split("\t");
+    eventRows.push(fields);
+    const [kind] = fields;
+
+    if (kind === "activate" && fields.length >= 3) {
+      const agentId = fields[1];
+      const contentPath = fields[2];
+      const startedAt = uuidV7Date(agentId);
+      const activation = {
+        agentId,
+        contentPath,
+        paperName: compactPaperName(contentPath),
+        round: 0,
+        model: rules.model,
+        effort: rules.effort,
+        startedAt,
+        eventIndex: index,
+        countableRound: true,
+      };
+      activations.push(activation);
+      lastActivationByPath.set(contentPath, activation);
+      paperStatus.set(contentPath, "processing");
+      active.set(agentId, activation);
+      return;
+    }
+
+    if (kind === "close" && fields.length >= 2) {
+      active.delete(fields[1]);
+      return;
+    }
+
+    if (["fresh", "pass", "risk", "block", "error", "errored"].includes(kind) && fields.length >= 3) {
+      const contentPath = fields[1];
+      const reason = fields.slice(2).join("\t");
+      statusByPath.set(contentPath, { kind, reason });
+      if (isRateLimitRetry(kind, reason)) {
+        const lastActivation = lastActivationByPath.get(contentPath);
+        if (lastActivation) {
+          lastActivation.countableRound = false;
+        }
+      }
+      paperStatus.set(contentPath, kind === "pass" ? "processed" : "pending");
+      return;
+    }
+
+    if (kind === "blocked" && fields.length >= 2) {
+      paperStatus.set(fields[1], "processing");
+      return;
+    }
+
+    if (kind === "fresh-remove" && fields.length >= 2) {
+      paperStatus.delete(fields[1]);
+    }
+  });
+
+  activations.forEach((activation) => {
+    if (activation.countableRound) {
+      const round = (roundsByPath.get(activation.contentPath) || 0) + 1;
+      roundsByPath.set(activation.contentPath, round);
+      activation.round = round;
+      return;
+    }
+    activation.round = roundsByPath.get(activation.contentPath) || 0;
+  });
+
+  return {
+    rows: Array.from(active.values()),
+    eventRowCount: eventRows.length,
+    roundsByPath,
+    statusByPath,
+    paperStatus,
+  };
+}
+
+function buildProgress(rows, paperStatus, catalogPaths) {
+  const processingPaths = new Set(rows.map((row) => row.contentPath));
+  const processedPaths = new Set();
+
+  paperStatus.forEach((status, contentPath) => {
+    if (status === "processed") {
+      processedPaths.add(contentPath);
+      return;
+    }
+    processingPaths.add(contentPath);
+  });
+
+  processingPaths.forEach((contentPath) => {
+    processedPaths.delete(contentPath);
+  });
+
+  const totalPaths = new Set(catalogPaths);
+  processedPaths.forEach((contentPath) => totalPaths.add(contentPath));
+  processingPaths.forEach((contentPath) => totalPaths.add(contentPath));
+
+  let pending = 0;
+  totalPaths.forEach((contentPath) => {
+    if (!processedPaths.has(contentPath) && !processingPaths.has(contentPath)) {
+      pending += 1;
+    }
+  });
+
+  return {
+    processed: processedPaths.size,
+    processing: processingPaths.size,
+    pending,
+    total: totalPaths.size,
+    catalog: catalogPaths.size,
+  };
+}
+
+function enrichRows(rows, knownActive, agentNames) {
+  const byPath = new Map();
+  rows.forEach((row) => {
+    byPath.set(row.contentPath, (byPath.get(row.contentPath) || 0) + 1);
+  });
+
+  return rows.map((row) => {
+    const ageMinutes = row.startedAt
+      ? Math.max(0, Math.floor((Date.now() - row.startedAt.getTime()) / 60_000))
+      : null;
+    const duplicate = (byPath.get(row.contentPath) || 0) > 1;
+    const overdue = ageMinutes != null && ageMinutes >= 30;
+    const knownPath = knownActive.get(row.agentId);
+    const agentName = agentNames.get(row.agentId) || "";
+    return {
+      ...row,
+      ageMinutes,
+      duplicate,
+      overdue,
+      knownPath,
+      agentName,
+      agentLabel: agentName || row.agentId,
+      knownMatch: knownPath === row.contentPath,
+    };
+  });
+}
+
+function buildDiff(rows, knownActive) {
+  const eventIds = new Map(rows.map((row) => [row.agentId, row.contentPath]));
+  const knownOnly = [];
+  const eventOnly = [];
+  const mismatched = [];
+
+  knownActive.forEach((path, agentId) => {
+    if (!eventIds.has(agentId)) {
+      knownOnly.push(`${agentId}\t${path}`);
+      return;
+    }
+    const eventPath = eventIds.get(agentId);
+    if (eventPath !== path) {
+      mismatched.push(`${agentId}\tevents=${eventPath}\tknown=${path}`);
+    }
+  });
+
+  eventIds.forEach((path, agentId) => {
+    if (!knownActive.has(agentId)) {
+      eventOnly.push(`${agentId}\t${path}`);
+    }
+  });
+
+  const lines = [];
+  lines.push(`known_only=${knownOnly.length}`);
+  lines.push(...knownOnly.slice(0, 8).map((line) => `  ${line}`));
+  if (knownOnly.length > 8) {
+    lines.push(`  ... ${knownOnly.length - 8} more`);
+  }
+  lines.push(`event_only=${eventOnly.length}`);
+  lines.push(...eventOnly.slice(0, 8).map((line) => `  ${line}`));
+  if (eventOnly.length > 8) {
+    lines.push(`  ... ${eventOnly.length - 8} more`);
+  }
+  lines.push(`path_mismatch=${mismatched.length}`);
+  lines.push(...mismatched.slice(0, 8).map((line) => `  ${line}`));
+  return lines.join("\n");
+}
+
+function summarizeHookActions(text) {
+  const lines = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const queue = lines.filter((line) => line.includes("queue:") || line.includes("spawn_candidate:"));
+  if (!queue.length) {
+    return lines.slice(0, 8).join("\n") || "-";
+  }
+  return queue.slice(-10).join("\n");
+}
+
+function rowStatus(row) {
+  if (row.overdue) {
+    return "overdue";
+  }
+  if (row.duplicate) {
+    return "duplicate";
+  }
+  return "active";
+}
+
+function statusBadge(row) {
+  const status = rowStatus(row);
+  const label = status === "overdue" ? "overdue" : status === "duplicate" ? "duplicate" : "active";
+  return `<span class="badge badge--${status}">${label}</span>`;
+}
+
+function filteredRows() {
+  const query = state.query.trim().toLowerCase();
+  let rows = state.rows.filter((row) => {
+    if (state.status !== "all" && rowStatus(row) !== state.status) {
+      return false;
+    }
+    if (!query) {
+      return true;
+    }
+    return [row.agentId, row.agentName, row.contentPath, row.paperName, row.model, row.effort]
+      .join(" ")
+      .toLowerCase()
+      .includes(query);
+  });
+
+  rows = [...rows].sort((a, b) => {
+    if (state.sort === "path") {
+      return a.contentPath.localeCompare(b.contentPath);
+    }
+    if (state.sort === "round") {
+      return b.round - a.round || a.contentPath.localeCompare(b.contentPath);
+    }
+    if (state.sort === "id") {
+      return a.agentId.localeCompare(b.agentId);
+    }
+    return (b.ageMinutes ?? -1) - (a.ageMinutes ?? -1);
+  });
+  return rows;
+}
+
+function renderRows() {
+  const rows = filteredRows();
+  if (!rows.length) {
+    nodes.agentRows.innerHTML = `<tr><td colspan="7" class="empty-cell">no matching active agents</td></tr>`;
+    return;
+  }
+
+  nodes.agentRows.innerHTML = rows
+    .map((row) => {
+      const started = row.startedAt ? row.startedAt.toLocaleString() : "-";
+      const knownBadge = row.knownMatch
+        ? ""
+        : `<span class="badge badge--source" title="active_known 与 events 不一致">diff</span>`;
+      return `
+        <tr>
+          <td>
+            <div class="agent-cell">
+              <strong title="${escapeHtml(row.agentId)}">${escapeHtml(row.agentLabel)}</strong>
+              ${row.agentName ? `<span>${escapeHtml(row.agentId)}</span>` : ""}
+            </div>
+          </td>
+          <td>
+            <div class="path-cell">
+              <strong>${escapeHtml(row.paperName)}</strong>
+              <span>${escapeHtml(row.contentPath)}</span>
+            </div>
+          </td>
+          <td><span class="badge badge--source">round ${escapeHtml(row.round)}</span></td>
+          <td>${escapeHtml(row.model)} <span class="badge badge--source">AGENTS</span></td>
+          <td>${escapeHtml(row.effort)} <span class="badge badge--source">AGENTS</span></td>
+          <td title="${escapeHtml(started)}">${escapeHtml(formatAge(row.startedAt))}</td>
+          <td>${statusBadge(row)} ${knownBadge}</td>
+        </tr>
+      `;
+    })
+    .join("");
+}
+
+function renderStats() {
+  const stats = state.stats;
+  if (!stats) {
+    return;
+  }
+  nodes.activeCount.textContent = stats.activeCount;
+  nodes.freeSlots.textContent = stats.freeSlots;
+  nodes.overdueCount.textContent = stats.overdueCount;
+  nodes.duplicateCount.textContent = stats.duplicateCount;
+  nodes.eventsActiveCount.textContent = stats.activeCount;
+  nodes.knownActiveCount.textContent = stats.knownCount;
+  nodes.eventRowCount.textContent = stats.eventRowCount;
+  nodes.catalogCount.textContent = stats.progress.catalog;
+  nodes.loadedAt.textContent = stats.loadedAt;
+  nodes.ruleStatus.textContent = `model ${stats.rules.model} / effort ${stats.rules.effort} / max ${stats.rules.maxThreads}`;
+
+  const progress = stats.progress;
+  nodes.progressTotal.textContent = `${progress.total} 份`;
+  nodes.processedCount.textContent = progress.processed;
+  nodes.processingCount.textContent = progress.processing;
+  nodes.pendingCount.textContent = progress.pending;
+  const denominator = progress.total || 1;
+  nodes.processedBar.style.width = `${(progress.processed / denominator) * 100}%`;
+  nodes.processingBar.style.width = `${(progress.processing / denominator) * 100}%`;
+  nodes.pendingBar.style.width = `${(progress.pending / denominator) * 100}%`;
+}
+
+function renderAll() {
+  renderStats();
+  renderRows();
+}
+
+function buildCopyText() {
+  const stats = state.stats;
+  if (!stats) {
+    return "";
+  }
+  const lines = [
+    `active=${stats.activeCount}`,
+    `free_slots=${stats.freeSlots}`,
+    `overdue=${stats.overdueCount}`,
+    `duplicates=${stats.duplicateCount}`,
+    `processed=${stats.progress.processed}`,
+    `processing=${stats.progress.processing}`,
+    `pending=${stats.progress.pending}`,
+    `model=${stats.rules.model}`,
+    `reasoning_effort=${stats.rules.effort}`,
+  ];
+  state.rows.forEach((row) => {
+    lines.push(`${row.agentLabel}\t${row.agentId}\t${row.contentPath}\tround=${row.round}\tage=${formatAge(row.startedAt)}`);
+  });
+  return lines.join("\n");
+}
+
+async function loadDashboard() {
+  nodes.loadStatus.textContent = "loading";
+  nodes.refreshBtn.disabled = true;
+
+  try {
+    const [rulesText, eventsText, knownText, namesText, hookText] = await Promise.all([
+      fetchText(SOURCES.rules, true),
+      fetchText(SOURCES.events),
+      fetchText(SOURCES.activeKnown, true),
+      fetchText(SOURCES.agentNames, true),
+      fetchText(SOURCES.hookActions, true),
+    ]);
+
+    const rules = parseRules(rulesText);
+    const knownActive = parseKnownActive(knownText);
+    const agentNames = parseAgentNames(namesText);
+    const paperCatalog = await loadPaperCatalog();
+    const parsed = parseEvents(eventsText, rules);
+    const rows = enrichRows(parsed.rows, knownActive, agentNames);
+    const duplicateCount = new Set(rows.filter((row) => row.duplicate).map((row) => row.contentPath)).size;
+    const activeCount = rows.length;
+    const freeSlots = Math.max(0, rules.maxThreads - activeCount);
+    const progress = buildProgress(rows, parsed.paperStatus, paperCatalog);
+
+    state.rows = rows;
+    state.stats = {
+      activeCount,
+      freeSlots,
+      overdueCount: rows.filter((row) => row.overdue).length,
+      duplicateCount,
+      knownCount: knownActive.size,
+      eventRowCount: parsed.eventRowCount,
+      progress,
+      loadedAt: new Date().toLocaleString(),
+      rules,
+    };
+
+    nodes.hookSummary.textContent = summarizeHookActions(hookText);
+    nodes.diffSummary.textContent = buildDiff(rows, knownActive);
+    nodes.loadStatus.textContent = "loaded from .codex/precision";
+    renderAll();
+  } catch (error) {
+    nodes.loadStatus.textContent = `load failed: ${error.message}`;
+    nodes.agentRows.innerHTML = `<tr><td colspan="7" class="empty-cell">${escapeHtml(error.message)}</td></tr>`;
+  } finally {
+    nodes.refreshBtn.disabled = false;
+  }
+}
+
+nodes.refreshBtn.addEventListener("click", loadDashboard);
+nodes.copyBtn.addEventListener("click", async () => {
+  const text = buildCopyText();
+  if (!text) {
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    nodes.loadStatus.textContent = "summary copied";
+  } catch (error) {
+    nodes.loadStatus.textContent = `copy failed: ${error.message}`;
+  }
+});
+nodes.searchInput.addEventListener("input", (event) => {
+  state.query = event.target.value;
+  renderRows();
+});
+nodes.statusFilter.addEventListener("change", (event) => {
+  state.status = event.target.value;
+  renderRows();
+});
+nodes.sortMode.addEventListener("change", (event) => {
+  state.sort = event.target.value;
+  renderRows();
+});
+
+loadDashboard();

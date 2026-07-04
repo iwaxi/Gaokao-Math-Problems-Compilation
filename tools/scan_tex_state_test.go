@@ -1,0 +1,450 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestFindNakedLatinTokensExamples(t *testing.T) {
+	tests := []struct {
+		name string
+		line string
+		want []string
+	}{
+		{
+			name: "base face uppercase",
+			line: `底面 ABC 与平面 \(\alpha\) 垂直`,
+			want: []string{"ABC"},
+		},
+		{
+			name: "point and axis variable",
+			line: `点 C 在坐标轴 x 上`,
+			want: []string{"C", "x"},
+		},
+		{
+			name: "spaced axis variable",
+			line: `点在 x 轴上`,
+			want: []string{"x"},
+		},
+		{
+			name: "compact axis variable",
+			line: `点在 x轴上`,
+			want: []string{"x"},
+		},
+		{
+			name: "subscripted face name",
+			line: `侧面 A_1ABB_1 与底面垂直`,
+			want: []string{"A_1ABB_1"},
+		},
+		{
+			name: "two segment names",
+			line: `AB 与 CD 平行`,
+			want: []string{"AB", "CD"},
+		},
+		{
+			name: "then variable equals",
+			line: `则 a=2`,
+			want: []string{"a"},
+		},
+		{
+			name: "coordinate point",
+			line: `圆心 A(0,4) 到直线的距离为 1`,
+			want: []string{"A"},
+		},
+		{
+			name: "function notation",
+			line: `函数 f(x) 在区间上单调递增`,
+			want: []string{"f"},
+		},
+		{
+			name: "corresponding points are not option verdicts",
+			line: `点 A 对应点 B`,
+			want: []string{"A", "B"},
+		},
+		{
+			name: "base face and side face objects",
+			line: `侧面 A_1AC_1 与底面 ABC 垂直，点 C 到侧面 A_1ABB_1 的距离为 1`,
+			want: []string{"A_1AC_1", "ABC", "C", "A_1ABB_1"},
+		},
+		{
+			name: "triangular prism stem objects",
+			line: `已知斜三棱柱 ABC-A_1B_1C_1 的侧面 A_1AC_1 与底面 ABC 垂直`,
+			want: []string{"ABC", "A_1B_1C_1", "A_1AC_1", "ABC"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := findNakedLatinTokens(tt.line)
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("findNakedLatinTokens(%q) = %v, want %v", tt.line, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestFindNakedLatinTokensSkipsFalsePositives(t *testing.T) {
+	tests := []struct {
+		name string
+		line string
+	}{
+		{
+			name: "english unit",
+			line: `该图宽 5 cm，高 3 mm`,
+		},
+		{
+			name: "tex command line",
+			line: `\includegraphics[width=5cm]{img/2024/national_paper_1/ABC.png}`,
+		},
+		{
+			name: "choice label",
+			line: `（A）由题意可知`,
+		},
+		{
+			name: "choice explanation colon label",
+			line: `A：函数单调递增，A 对.`,
+		},
+		{
+			name: "choice explanation comma labels",
+			line: `A、C 错误，B、D 正确.`,
+		},
+		{
+			name: "choice explanation verdict after cue",
+			line: `故 A、C 错误，B 对.`,
+		},
+		{
+			name: "choice explanation figure label",
+			line: `A 图散点分布比较集中.`,
+		},
+		{
+			name: "choice explanation branch label",
+			line: `B 中，设 \(x=1\).`,
+		},
+		{
+			name: "choice item verdict",
+			line: `故 A 项正确，C 项错误.`,
+		},
+		{
+			name: "choice option branch label",
+			line: `选项 A 中，函数单调递增.`,
+		},
+		{
+			name: "school text labels",
+			line: `某市 A, B 两所中学的学生组队参加辩论赛.`,
+		},
+		{
+			name: "standard text labels",
+			line: `其中 \(X\geqslant5\) 为标准 A，\(X\geqslant3\) 为标准 B.`,
+		},
+		{
+			name: "choice branch with preposition",
+			line: `对于 A，因为函数单调递增，故 A 有可能.`,
+		},
+		{
+			name: "choice negative judgement",
+			line: `C 不一定成立，D 不成立.`,
+		},
+		{
+			name: "choice answer letters",
+			line: `故选 ABC.}`,
+		},
+		{
+			name: "unit slash tokens",
+			line: `声源 & 与声源的距离/m & 单位（m/s）`,
+		},
+		{
+			name: "roman label",
+			line: `（i）求函数值`,
+		},
+		{
+			name: "plain english word",
+			line: `max width`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := findNakedLatinTokens(tt.line)
+			if len(got) != 0 {
+				t.Fatalf("findNakedLatinTokens(%q) = %v, want no hits", tt.line, got)
+			}
+		})
+	}
+}
+
+func TestContainsTextCommaOutsideMath(t *testing.T) {
+	mode := mathNone
+	if !containsTextCommaOutsideMath(`已知 \(z\) 为复数, 则 \(z+\overline{z}>2\).`, &mode) {
+		t.Fatalf("expected Chinese prose halfwidth comma hit")
+	}
+
+	mode = mathNone
+	if containsTextCommaOutsideMath(`点 \(A(1,2)\) 在直线上.`, &mode) {
+		t.Fatalf("coordinate comma inside math should not be reported")
+	}
+}
+
+func TestContainsTextHalfwidthPunctOutsideMath(t *testing.T) {
+	tests := []string{
+		`已知函数 \(f(x)\). (1) 求周期; (2) 求最大值.`,
+		`注: 把正确的序号填上.`,
+		`若 \(x\in\R\); 则成立.`,
+	}
+	for _, tt := range tests {
+		mode := mathNone
+		if !containsTextHalfwidthPunctOutsideMath(tt, &mode) {
+			t.Fatalf("expected halfwidth punctuation hit for %q", tt)
+		}
+	}
+
+	mode := mathNone
+	if containsTextHalfwidthPunctOutsideMath(`点 \(A(1,2)\) 满足 \(f(x)=0\).`, &mode) {
+		t.Fatalf("punctuation inside math should not be reported")
+	}
+}
+
+func TestContainsQuadrantFillLayout(t *testing.T) {
+	if !containsQuadrantFillLayout(`则角 \(\alpha\) 的终边在第 象限 \fillinblank{}.`) {
+		t.Fatalf("expected quadrant fill layout hit")
+	}
+	if containsQuadrantFillLayout(`则角 \(\alpha\) 的终边在第\fillinblank{}象限.`) {
+		t.Fatalf("normalized quadrant fill should not be reported")
+	}
+}
+
+func TestContainsBareNegativeNumberOutsideMath(t *testing.T) {
+	mode := mathNone
+	if !containsBareNegativeNumberOutsideMath(`{-18}`, &mode) {
+		t.Fatalf("expected bare negative number hit")
+	}
+
+	mode = mathNone
+	if containsBareNegativeNumberOutsideMath(`{\(-18\)}`, &mode) {
+		t.Fatalf("negative number inside math should not be reported")
+	}
+
+	mode = mathNone
+	if containsBareNegativeNumberOutsideMath(`2020-2021 年`, &mode) {
+		t.Fatalf("date range should not be reported")
+	}
+}
+
+func TestScanLineOutsideMathKeepsMathStateAcrossLines(t *testing.T) {
+	mode := mathNone
+
+	if got := findNakedLatinTokensWithMode(`\begin{align}`, &mode); len(got) != 0 {
+		t.Fatalf("opening math env should not report tokens, got %v", got)
+	}
+	if mode != mathEnv {
+		t.Fatalf("mode after begin align = %v, want %v", mode, mathEnv)
+	}
+
+	if got := findNakedLatinTokensWithMode(`AB &= CD`, &mode); len(got) != 0 {
+		t.Fatalf("tokens inside math env should be skipped, got %v", got)
+	}
+	if mode != mathEnv {
+		t.Fatalf("mode inside align = %v, want %v", mode, mathEnv)
+	}
+
+	got := findNakedLatinTokensWithMode(`\end{align} 点 C 在直线 l 上`, &mode)
+	want := []string{"C", "l"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("tokens after math env close = %v, want %v", got, want)
+	}
+	if mode != mathNone {
+		t.Fatalf("mode after end align = %v, want %v", mode, mathNone)
+	}
+}
+
+func TestScanLineOutsideMathSkipsDollarMath(t *testing.T) {
+	mode := mathNone
+
+	if got := findNakedLatinTokensWithMode(`$AB=CD$ 点 P 在直线 l 上`, &mode); !reflect.DeepEqual(got, []string{"P", "l"}) {
+		t.Fatalf("inline dollar math scan = %v, want [P l]", got)
+	}
+	if mode != mathNone {
+		t.Fatalf("mode after inline dollar = %v, want %v", mode, mathNone)
+	}
+
+	if got := findNakedLatinTokensWithMode(`$$`, &mode); len(got) != 0 {
+		t.Fatalf("opening double dollar should not report tokens, got %v", got)
+	}
+	if mode != mathDoubleDollar {
+		t.Fatalf("mode after opening double dollar = %v, want %v", mode, mathDoubleDollar)
+	}
+	if got := findNakedLatinTokensWithMode(`AB=CD`, &mode); len(got) != 0 {
+		t.Fatalf("tokens inside double dollar should be skipped, got %v", got)
+	}
+	got := findNakedLatinTokensWithMode(`$$ 点 C 在直线 l 上`, &mode)
+	want := []string{"C", "l"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("tokens after double dollar close = %v, want %v", got, want)
+	}
+	if mode != mathNone {
+		t.Fatalf("mode after closing double dollar = %v, want %v", mode, mathNone)
+	}
+}
+
+func TestListAndUnitLayoutScans(t *testing.T) {
+	if !containsBadSubnumFullwidth(`（1）已知 \(\lg 2=0.3010\)，求 \(\lg 35\).`) {
+		t.Fatal("fullwidth subquestion label in stem should be reported")
+	}
+	if !containsBadSubnumFullwidth(`（a）证明结论成立.`) {
+		t.Fatal("letter subquestion label in stem should be reported")
+	}
+	if !containsInlineSubquestionList(`已知函数 \(f(x)\). （1）求最小正周期；（2）求最大值.`) {
+		t.Fatal("inline subquestion list should be reported")
+	}
+	if containsInlineSubquestionList(`已知函数 \(f(x)\).\begin{enumerate}\item 求最小正周期；\item 求最大值.\end{enumerate}`) {
+		t.Fatal("enumerate subquestion list should not be reported")
+	}
+	if !containsInlineConditionList(`关于函数 \(f(x)\)，有下列命题 \(\circled{1}\) 正确；\(\circled{2}\) 错误.`) {
+		t.Fatal("inline circled condition list should be reported")
+	}
+	if containsInlineConditionList(`关于函数 \(f(x)\)，有下列命题：\begin{circlelist}\item 正确；\item 错误.\end{circlelist}`) {
+		t.Fatal("circlelist condition list should not be reported")
+	}
+	if !containsUnitFillBlankLayout(`侧面积是 \(\mathrm{cm}^2\)\fillinblank{}.`) {
+		t.Fatal("unit before fillinblank should be reported")
+	}
+	if containsUnitFillBlankLayout(`侧面积是 \fillinblank{}\(\mathrm{cm}^2\).`) {
+		t.Fatal("unit after fillinblank should not be reported")
+	}
+	if !containsBareUnitText(`底面边长为 4 cm，侧面积为 3cm^2`) {
+		t.Fatal("bare text units should be reported")
+	}
+}
+
+func TestContainsOldTrigSymbol(t *testing.T) {
+	tests := []string{
+		`\operatorname{tg}x`,
+		`\operatorname{ig}x`,
+		`ctgA+\operatorname{arcig}x`,
+		`arctg x`,
+		`cig B`,
+	}
+	for _, tt := range tests {
+		if !containsOldTrigSymbol(tt) {
+			t.Fatalf("containsOldTrigSymbol(%q) = false, want true", tt)
+		}
+	}
+
+	for _, tt := range []string{`\tan x`, `\cot A`, `\arctan x`, `img/paper_1959/q1.png`} {
+		if containsOldTrigSymbol(tt) {
+			t.Fatalf("containsOldTrigSymbol(%q) = true, want false", tt)
+		}
+	}
+}
+
+func TestContainsExamOrganizationLine(t *testing.T) {
+	hits := []string{
+		`\subsection*{（一）必考题}`,
+		`\subsection*{（二）选考题}`,
+		`\section*{选考题}`,
+		`\section{选作题}`,
+		`\additionalproblemsection`,
+		`\optionalproblemsection`,
+		`\noindent\textbf{【选修 4-4：坐标系与参数方程】}`,
+		`请考生在第 22、23 题中任选一题作答.`,
+	}
+	for _, line := range hits {
+		if !containsExamOrganizationLine(line) {
+			t.Fatalf("containsExamOrganizationLine(%q) = false, want true", line)
+		}
+	}
+
+	for _, line := range []string{
+		`某班有 \(50\) 名学生，其中 \(15\) 人选修 \(A\) 课程.`,
+		`\section{解答题}`,
+		`\begin{problem}`,
+	} {
+		if containsExamOrganizationLine(line) {
+			t.Fatalf("containsExamOrganizationLine(%q) = true, want false", line)
+		}
+	}
+}
+
+func TestScanFileSkipsExamDisplayMathBodies(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sample.tex")
+	input := "\\begin{solution}\n" +
+		"\\examdisplaycases{g(x)=}{\n" +
+		"-4, & x<-\\frac{3}{2},\\\\\n" +
+		"}\n" +
+		"已知 \\(z\\) 为复数, 则成立.\n" +
+		"\\end{solution}\n"
+	if err := os.WriteFile(path, []byte(input), 0644); err != nil {
+		t.Fatal(err)
+	}
+	var hits []hit
+	if err := scanFile(path, &hits); err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range hits {
+		if h.category == "bare_negative_number_solution" || h.category == "text_halfwidth_comma_solution" && h.line == 3 {
+			t.Fatalf("custom display math body should be skipped, got hit %#v", h)
+		}
+	}
+}
+
+func TestEnvironmentStructuralSplits(t *testing.T) {
+	_, zone := splitStemLine(`\begin{answer}`)
+	if zone == nil || *zone != zoneAnswer {
+		t.Fatalf("begin answer split = %v, want zoneAnswer", zone)
+	}
+	_, zone = splitStemLine(`\begin{solution}`)
+	if zone == nil || *zone != zoneSolution {
+		t.Fatalf("begin solution split = %v, want zoneSolution", zone)
+	}
+	_, zone = splitStemLine(`\end{problem}`)
+	if zone == nil || *zone != zoneOther {
+		t.Fatalf("end problem split = %v, want zoneOther", zone)
+	}
+}
+
+func TestFormatHitsJSONLIncludesMachineReadableZone(t *testing.T) {
+	hits := []hit{
+		{category: "stem_display_math", zone: "problem", path: "content/2000/guangdong.tex", line: 17, text: `\[\cos x=1\]`},
+		{category: "text_halfwidth_punct_solution", zone: "solution", path: "content/2000/guangdong.tex", line: 18, text: `证明: 成立.`},
+	}
+
+	out, err := formatHitsJSONL(hits)
+	if err != nil {
+		t.Fatalf("formatHitsJSONL returned error: %v", err)
+	}
+
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("JSONL line count = %d, want 2: %q", len(lines), out)
+	}
+
+	var row map[string]any
+	if err := json.Unmarshal([]byte(lines[0]), &row); err != nil {
+		t.Fatalf("first JSONL row is invalid JSON: %v", err)
+	}
+	if row["category"] != "stem_display_math" || row["zone"] != "problem" || row["path"] != "content/2000/guangdong.tex" {
+		t.Fatalf("unexpected first JSONL row: %#v", row)
+	}
+}
+
+func findNakedLatinTokens(line string) []string {
+	mode := mathNone
+	return findNakedLatinTokensWithMode(line, &mode)
+}
+
+func findNakedLatinTokensWithMode(line string, mode *mathMode) []string {
+	if !latinScanAllowed(line) {
+		return nil
+	}
+	var tokens []string
+	scanLineOutsideMath(line, mode, func(token string, prior string, after string) {
+		if canScanLatin(prior, after, token) {
+			tokens = append(tokens, token)
+		}
+	})
+	return tokens
+}

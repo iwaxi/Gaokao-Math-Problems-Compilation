@@ -1,0 +1,2121 @@
+package main
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+type zone int
+
+const (
+	zoneOther zone = iota
+	zoneStem
+	zoneChoices
+	zoneAnswer
+	zoneSolution
+)
+
+type mathMode int
+
+const (
+	mathNone mathMode = iota
+	mathInlineParen
+	mathDisplayBracket
+	mathDollar
+	mathDoubleDollar
+	mathEnv
+)
+
+type hit struct {
+	category string
+	zone     string
+	path     string
+	line     int
+	text     string
+}
+
+type hitJSON struct {
+	Category string `json:"category"`
+	Zone     string `json:"zone"`
+	Path     string `json:"path"`
+	Line     int    `json:"line"`
+	Text     string `json:"text"`
+}
+
+func main() {
+	root := flag.String("root", "content", "TeX content root to scan")
+	maxPerCategory := flag.Int("max", 80, "maximum hits to print per category")
+	jsonl := flag.Bool("jsonl", false, "print machine-readable JSONL hits")
+	flag.Parse()
+
+	files, err := collectTexFiles(*root)
+	if err != nil {
+		exitErr(err)
+	}
+
+	var hits []hit
+	for _, file := range files {
+		if err := scanFile(file, &hits); err != nil {
+			exitErr(err)
+		}
+	}
+
+	if *jsonl {
+		out, err := formatHitsJSONL(hits)
+		if err != nil {
+			exitErr(err)
+		}
+		fmt.Print(out)
+		return
+	}
+
+	fmt.Printf("scanned_files=%d\n", len(files))
+	counts := map[string]int{}
+	for _, h := range hits {
+		counts[h.category]++
+	}
+
+	categories := make([]string, 0, len(counts))
+	for category := range counts {
+		categories = append(categories, category)
+	}
+	sort.Strings(categories)
+
+	for _, category := range categories {
+		total := counts[category]
+		fmt.Printf("## %s: %d\n", category, total)
+		shown := 0
+		for _, h := range hits {
+			if h.category != category || shown >= *maxPerCategory {
+				continue
+			}
+			fmt.Printf("%s:%d: %s\n", h.path, h.line, truncate(h.text, 260))
+			shown++
+		}
+		if total > shown {
+			fmt.Printf("... %d more\n", total-shown)
+		}
+	}
+}
+
+func collectTexFiles(root string) ([]string, error) {
+	var files []string
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if filepath.Ext(path) == ".tex" {
+			files = append(files, path)
+		}
+		return nil
+	})
+	sort.Strings(files)
+	return files, err
+}
+
+func scanFile(path string, hits *[]hit) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+
+	lines := strings.Split(string(data), "\n")
+	current := zoneOther
+	latinMode := mathNone
+	textMode := mathNone
+	customDisplayDepth := 0
+	for i, line := range lines {
+		lineNo := i + 1
+		trimmed := strings.TrimSpace(line)
+		inCustomDisplay := customDisplayDepth > 0 || containsExamDisplayCommand(line)
+
+		if strings.HasPrefix(trimmed, `\chapter`) || strings.HasPrefix(trimmed, `\section`) {
+			current = zoneOther
+			latinMode = mathNone
+			textMode = mathNone
+		}
+
+		if containsOldTrigSymbol(line) {
+			addHit(hits, "old_trig_symbol", path, lineNo, trimmed)
+		}
+		if strings.HasPrefix(trimmed, `\section{`) && strings.HasPrefix(path, "content/root/") {
+			if name, ok := sectionName(trimmed); ok && !allowedSection(name) {
+				addHit(hits, "nonstandard_root_section", path, lineNo, trimmed)
+			}
+		}
+		if strings.HasPrefix(trimmed, `\section{`) {
+			if name, ok := sectionName(trimmed); ok && isSpecialProblemSection(name) {
+				addHit(hits, "numbered_special_section", path, lineNo, trimmed)
+			}
+		}
+		if containsExamOrganizationLine(trimmed) {
+			addHit(hits, "exam_organization_line", path, lineNo, trimmed)
+		}
+
+		if containsExamSourceNote(line) {
+			addHit(hits, "exam_source_note", path, lineNo, trimmed)
+		}
+		if containsScoreNote(line) {
+			addHit(hits, "score_note", path, lineNo, trimmed)
+		}
+		if containsBadFillBlank(line) {
+			addHit(hits, "bad_fill_blank", path, lineNo, trimmed)
+		}
+		if containsFillBlankMisuse(line) {
+			addHit(hits, "fillinblank_misuse", path, lineNo, trimmed)
+		}
+		if inCustomDisplay {
+			customDisplayDepth = updateExamDisplayDepth(line, customDisplayDepth)
+			continue
+		}
+
+		inspect := line
+		if pos := strings.Index(line, `\begin{problem}`); pos >= 0 {
+			current = zoneStem
+			inspect = line[pos+len(`\begin{problem}`):]
+		}
+		if pos := strings.Index(line, `\problem`); pos >= 0 {
+			current = zoneStem
+			inspect = line[pos+len(`\problem`):]
+		}
+
+		if current == zoneStem {
+			stemPart, nextZone := splitStemLine(inspect)
+			scanStem(path, lineNo, stemPart, line, hits, &latinMode, &textMode)
+			if nextZone != nil {
+				if *nextZone != zoneStem && *nextZone != zoneSolution {
+					latinMode = mathNone
+					textMode = mathNone
+				}
+				current = *nextZone
+			}
+			continue
+		}
+
+		if current == zoneChoices {
+			scanChoice(path, lineNo, line, hits, &textMode)
+			_, nextZone := splitStructuralLine(line)
+			if nextZone != nil {
+				if *nextZone != zoneStem && *nextZone != zoneSolution {
+					latinMode = mathNone
+					textMode = mathNone
+				}
+				current = *nextZone
+			}
+			continue
+		}
+
+		if strings.Contains(line, `\answer{`) {
+			current = zoneAnswer
+			latinMode = mathNone
+			textMode = mathNone
+			scanAnswer(path, lineNo, line, hits)
+		}
+		if strings.Contains(line, `\begin{answer}`) {
+			current = zoneAnswer
+			latinMode = mathNone
+			textMode = mathNone
+			scanAnswer(path, lineNo, line, hits)
+		}
+		if strings.Contains(line, `\solution{`) {
+			current = zoneSolution
+			textMode = mathNone
+		}
+		if strings.Contains(line, `\begin{solution}`) {
+			current = zoneSolution
+			textMode = mathNone
+		}
+		if current == zoneSolution {
+			scanSolution(path, lineNo, line, hits, &latinMode, &textMode)
+		}
+	}
+	return nil
+}
+
+var examDisplayCommands = []string{
+	`\examdisplaymath`,
+	`\examdisplayaligned`,
+	`\examdisplaycases`,
+	`\examdisplayarray`,
+	`\examdisplaychain`,
+}
+
+func containsExamDisplayCommand(line string) bool {
+	return indexExamDisplayCommand(line) >= 0
+}
+
+func indexExamDisplayCommand(line string) int {
+	best := -1
+	for _, command := range examDisplayCommands {
+		pos := strings.Index(line, command)
+		if pos >= 0 && (best < 0 || pos < best) {
+			best = pos
+		}
+	}
+	return best
+}
+
+func updateExamDisplayDepth(line string, current int) int {
+	start := 0
+	if current == 0 {
+		start = indexExamDisplayCommand(line)
+		if start < 0 {
+			return 0
+		}
+	}
+	depth := current
+	for i := start; i < len(line); i++ {
+		if line[i] == '%' && !isEscaped(line, i) {
+			break
+		}
+		switch line[i] {
+		case '{':
+			if !isEscaped(line, i) {
+				depth++
+			}
+		case '}':
+			if !isEscaped(line, i) && depth > 0 {
+				depth--
+			}
+		}
+	}
+	return depth
+}
+
+func splitStemLine(line string) (string, *zone) {
+	cutAt := len(line)
+	var next *zone
+	for _, candidate := range []struct {
+		needle string
+		next   zone
+	}{
+		{`\begin{answer}`, zoneAnswer},
+		{`\answer{`, zoneAnswer},
+		{`\begin{solution}`, zoneSolution},
+		{`\solution{`, zoneSolution},
+		{`\choices`, zoneChoices},
+		{`\end{problem}`, zoneOther},
+		{`\begin{problem}`, zoneStem},
+		{`\problem`, zoneStem},
+		{`\section`, zoneOther},
+		{`\chapter`, zoneOther},
+	} {
+		if pos := strings.Index(line, candidate.needle); pos >= 0 && pos < cutAt {
+			cutAt = pos
+			z := candidate.next
+			next = &z
+		}
+	}
+	return line[:cutAt], next
+}
+
+func splitStructuralLine(line string) (string, *zone) {
+	cutAt := len(line)
+	var next *zone
+	for _, candidate := range []struct {
+		needle string
+		next   zone
+	}{
+		{`\begin{answer}`, zoneAnswer},
+		{`\answer{`, zoneAnswer},
+		{`\begin{solution}`, zoneSolution},
+		{`\solution{`, zoneSolution},
+		{`\end{problem}`, zoneOther},
+		{`\begin{problem}`, zoneStem},
+		{`\problem`, zoneStem},
+		{`\section`, zoneOther},
+		{`\chapter`, zoneOther},
+	} {
+		if pos := strings.Index(line, candidate.needle); pos >= 0 && pos < cutAt {
+			cutAt = pos
+			z := candidate.next
+			next = &z
+		}
+	}
+	return line[:cutAt], next
+}
+
+func scanStem(path string, lineNo int, stem string, fullLine string, hits *[]hit, mode *mathMode, textMode *mathMode) {
+	if containsDisplayMath(stem) {
+		addHit(hits, "stem_display_math", path, lineNo, fullLine)
+	}
+	plain := stripInlineMath(stem)
+	if containsTextCommaOutsideMath(stem, textMode) {
+		addHit(hits, "text_halfwidth_comma", path, lineNo, fullLine)
+	}
+	if containsTextHalfwidthPunctOutsideMath(stem, textMode) {
+		addHit(hits, "text_halfwidth_punct", path, lineNo, fullLine)
+	}
+	if containsQuadrantFillLayout(stem) {
+		addHit(hits, "quadrant_fill_layout", path, lineNo, fullLine)
+	}
+	if containsBareNegativeNumberOutsideMath(stem, textMode) {
+		addHit(hits, "bare_negative_number", path, lineNo, fullLine)
+	}
+	if containsBadSubnumDun(plain) {
+		addHit(hits, "bad_subnum_dun", path, lineNo, fullLine)
+	}
+	if containsBadSubnumASCII(plain) {
+		addHit(hits, "bad_subnum_ascii", path, lineNo, fullLine)
+	}
+	if containsBadSubnumFullwidth(plain) {
+		addHit(hits, "bad_subnum_fullwidth", path, lineNo, fullLine)
+	}
+	if containsSolutionMarker(stem) {
+		addHit(hits, "solution_marker_in_stem", path, lineNo, fullLine)
+	}
+	if containsInlineChoiceOption(stem) {
+		addHit(hits, "inline_choice_option", path, lineNo, fullLine)
+	}
+	if containsInlineLimWithoutDisplaystyle(stem) {
+		addHit(hits, "inline_lim_without_displaystyle", path, lineNo, fullLine)
+	}
+	if containsInlineSubquestionList(stem) {
+		addHit(hits, "inline_subquestion_list", path, lineNo, fullLine)
+	}
+	if containsInlineConditionList(stem) {
+		addHit(hits, "inline_condition_list", path, lineNo, fullLine)
+	}
+	if containsUnitFillBlankLayout(stem) {
+		addHit(hits, "unit_fillblank_layout", path, lineNo, fullLine)
+	}
+	if !isLayoutCommandLine(stem) && containsBareUnitText(plain) {
+		addHit(hits, "bare_unit_text", path, lineNo, fullLine)
+	}
+
+	if strings.Contains(plain, "前 n 项") || strings.Contains(plain, "前n项") {
+		addHit(hits, "naked_n_front_terms", path, lineNo, fullLine)
+	}
+	if strings.Contains(plain, "自然数 n") || strings.Contains(plain, "正整数 n") {
+		addHit(hits, "naked_n_integer_text", path, lineNo, fullLine)
+	}
+	if strings.Contains(plain, "温度 T 是时间 t") || strings.Contains(plain, "T 是时间 t") {
+		addHit(hits, "naked_time_T_t", path, lineNo, fullLine)
+	}
+	if containsNakedAxis(plain) {
+		addHit(hits, "naked_axis", path, lineNo, fullLine)
+	}
+	if containsThenVarEq(plain) {
+		addHit(hits, "naked_then_var_eq", path, lineNo, fullLine)
+	}
+	scanNakedLatinMath(path, lineNo, stem, fullLine, hits, mode)
+}
+
+func scanAnswer(path string, lineNo int, line string, hits *[]hit) {
+	if strings.Contains(line, `\solution{`) || containsSolutionMarker(line) {
+		addHit(hits, "answer_solution_mixed", path, lineNo, line)
+	}
+	mode := mathNone
+	if containsBareNegativeNumberOutsideMath(line, &mode) {
+		addHit(hits, "bare_negative_number_answer", path, lineNo, line)
+	}
+}
+
+func scanChoice(path string, lineNo int, line string, hits *[]hit, textMode *mathMode) {
+	if containsTextCommaOutsideMath(line, textMode) {
+		addHit(hits, "text_halfwidth_comma_choice", path, lineNo, line)
+	}
+	if containsTextHalfwidthPunctOutsideMath(line, textMode) {
+		addHit(hits, "text_halfwidth_punct_choice", path, lineNo, line)
+	}
+	if containsBareNegativeNumberOutsideMath(line, textMode) {
+		addHit(hits, "bare_negative_number_choice", path, lineNo, line)
+	}
+}
+
+func scanSolution(path string, lineNo int, line string, hits *[]hit, mode *mathMode, textMode *mathMode) {
+	if containsSolutionMarker(line) {
+		addHit(hits, "solution_marker_in_solution", path, lineNo, line)
+	}
+	plain := stripInlineMath(line)
+	if containsTextCommaOutsideMath(line, textMode) {
+		addHit(hits, "text_halfwidth_comma_solution", path, lineNo, line)
+	}
+	if containsTextHalfwidthPunctOutsideMath(line, textMode) {
+		addHit(hits, "text_halfwidth_punct_solution", path, lineNo, line)
+	}
+	if containsQuadrantFillLayout(line) {
+		addHit(hits, "quadrant_fill_layout_solution", path, lineNo, line)
+	}
+	if containsBareNegativeNumberOutsideMath(line, textMode) {
+		addHit(hits, "bare_negative_number_solution", path, lineNo, line)
+	}
+	if containsBadSubnumDun(plain) {
+		addHit(hits, "bad_subnum_dun_solution", path, lineNo, line)
+	}
+	if containsBadSubnumASCII(plain) {
+		addHit(hits, "bad_subnum_ascii_solution", path, lineNo, line)
+	}
+	if containsUnitFillBlankLayout(line) {
+		addHit(hits, "unit_fillblank_layout_solution", path, lineNo, line)
+	}
+	if !isLayoutCommandLine(line) && containsBareUnitText(plain) {
+		addHit(hits, "bare_unit_text_solution", path, lineNo, line)
+	}
+	scanNakedLatinMath(path, lineNo, line, line, hits, mode)
+}
+
+var quadrantFillScanPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`第[ \t　]*(?:几[ \t　]*)?象限[ \t　]*\\fillinblank\{\}`),
+	regexp.MustCompile(`第[ \t　]+\\fillinblank\{\}[ \t　]*象限|第[ \t　]*\\fillinblank\{\}[ \t　]+象限`),
+}
+
+func containsQuadrantFillLayout(line string) bool {
+	head, _ := splitAtComment(line)
+	for _, pattern := range quadrantFillScanPatterns {
+		if pattern.MatchString(head) {
+			return true
+		}
+	}
+	return false
+}
+
+func containsTextCommaOutsideMath(line string, mode *mathMode) bool {
+	found := false
+	scanTextSegmentsOutsideMath(line, mode, func(segment string, prior string) {
+		if found {
+			return
+		}
+		if textSegmentHasHalfwidthComma(segment, prior) {
+			found = true
+		}
+	})
+	return found
+}
+
+func containsTextHalfwidthPunctOutsideMath(line string, mode *mathMode) bool {
+	found := false
+	scanTextSegmentsOutsideMath(line, mode, func(segment string, prior string) {
+		if found {
+			return
+		}
+		if textSegmentHasHalfwidthPunct(segment, prior) {
+			found = true
+		}
+	})
+	return found
+}
+
+func containsBareNegativeNumberOutsideMath(line string, mode *mathMode) bool {
+	found := false
+	scanTextSegmentsOutsideMath(line, mode, func(segment string, prior string) {
+		if found {
+			return
+		}
+		if textSegmentHasBareNegativeNumber(segment, prior) {
+			found = true
+		}
+	})
+	return found
+}
+
+func scanTextSegmentsOutsideMath(line string, mode *mathMode, onSegment func(segment string, prior string)) {
+	var out strings.Builder
+	for i := 0; i < len(line); {
+		if *mode != mathNone {
+			next, ok := findMathEnd(line[i:], *mode)
+			if !ok {
+				return
+			}
+			out.WriteString(line[i : i+next])
+			i += next
+			*mode = mathNone
+			continue
+		}
+
+		nextMath, nextMode, openingLen := findMathStart(line[i:])
+		if nextMath == 0 {
+			if openingLen <= 0 {
+				return
+			}
+			out.WriteString(line[i : i+openingLen])
+			i += openingLen
+			*mode = nextMode
+			continue
+		}
+		if nextMath > 0 {
+			segment := line[i : i+nextMath]
+			onSegment(segment, out.String())
+			out.WriteString(segment)
+			i += nextMath
+			continue
+		}
+
+		onSegment(line[i:], out.String())
+		return
+	}
+}
+
+func textSegmentHasHalfwidthComma(segment string, prior string) bool {
+	var out strings.Builder
+	for i := 0; i < len(segment); {
+		if segment[i] == '%' && !isEscaped(segment, i) {
+			return false
+		}
+		if segment[i] == '\\' {
+			size := texCommandSize(segment[i:])
+			out.WriteString(segment[i : i+size])
+			i += size
+			continue
+		}
+		if segment[i] == ',' && shouldReportTextComma(prior+out.String(), segment[i+1:]) {
+			return true
+		}
+		r, size := utf8.DecodeRuneInString(segment[i:])
+		out.WriteRune(r)
+		i += size
+	}
+	return false
+}
+
+func textSegmentHasHalfwidthPunct(segment string, prior string) bool {
+	var out strings.Builder
+	for i := 0; i < len(segment); {
+		if segment[i] == '%' && !isEscaped(segment, i) {
+			return false
+		}
+		if segment[i] == '\\' {
+			size := texCommandSize(segment[i:])
+			out.WriteString(segment[i : i+size])
+			i += size
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(segment[i:])
+		if isHalfwidthTextPunct(r) && shouldReportTextHalfwidthPunct(prior+out.String(), segment[i+size:]) {
+			return true
+		}
+		out.WriteRune(r)
+		i += size
+	}
+	return false
+}
+
+func textSegmentHasBareNegativeNumber(segment string, prior string) bool {
+	var out strings.Builder
+	for i := 0; i < len(segment); {
+		if segment[i] == '%' && !isEscaped(segment, i) {
+			return false
+		}
+		if segment[i] == '\\' {
+			size := texCommandSize(segment[i:])
+			out.WriteString(segment[i : i+size])
+			i += size
+			continue
+		}
+		_, size, ok := readBareNegativeNumber(segment[i:])
+		if ok && canReportBareNegativeNumber(prior+out.String(), segment[i+size:]) {
+			return true
+		}
+		r, size := utf8.DecodeRuneInString(segment[i:])
+		out.WriteRune(r)
+		i += size
+	}
+	return false
+}
+
+func readBareNegativeNumber(s string) (string, int, bool) {
+	if len(s) < 2 || s[0] != '-' || !isASCIIDigit(s[1]) {
+		return "", 0, false
+	}
+	i := 2
+	for i < len(s) && isASCIIDigit(s[i]) {
+		i++
+	}
+	if i < len(s) && s[i] == '.' && i+1 < len(s) && isASCIIDigit(s[i+1]) {
+		i += 2
+		for i < len(s) && isASCIIDigit(s[i]) {
+			i++
+		}
+	}
+	return s[:i], i, true
+}
+
+func canReportBareNegativeNumber(prior string, after string) bool {
+	prev := beforeNonSpace(prior)
+	if isASCIIWordRune(prev) || unicode.IsDigit(prev) || prev == '_' || prev == '/' || prev == '\\' {
+		return false
+	}
+	if prev == '-' || prev == '+' || prev == '=' || prev == '<' || prev == '>' {
+		return false
+	}
+	next := firstNonSpace(after)
+	if isASCIIWordRune(next) || next == '_' || next == '/' {
+		return false
+	}
+	return true
+}
+
+func shouldReportTextComma(prior string, after string) bool {
+	trimmedPrior := strings.TrimRightFunc(prior, unicode.IsSpace)
+	trimmedAfter := strings.TrimLeftFunc(after, unicode.IsSpace)
+	if trimmedAfter == "" {
+		last := lastRuneOrZero(trimmedPrior)
+		return strings.HasSuffix(trimmedPrior, `\)`) || containsHan(string(last)) || isCJKPunctuation(last)
+	}
+	prev := beforeNonSpace(prior)
+	next := firstNonSpace(after)
+	if prev == 0 || next == 0 {
+		return false
+	}
+	if unicode.IsDigit(prev) && unicode.IsDigit(next) {
+		return false
+	}
+	if isASCIIWordRune(prev) && isASCIIWordRune(next) {
+		return false
+	}
+	if strings.HasSuffix(trimmedPrior, `\)`) || strings.HasPrefix(trimmedAfter, `\(`) {
+		return true
+	}
+	if prev == '\\' || next == '\\' {
+		return false
+	}
+	return isChineseTextCommaContext(prev, next) || containsHan(lastRunes(prior, 10)) || containsHan(firstRunes(after, 10))
+}
+
+func isHalfwidthTextPunct(r rune) bool {
+	switch r {
+	case ';', ':', '(', ')':
+		return true
+	default:
+		return false
+	}
+}
+
+func shouldReportTextHalfwidthPunct(prior string, after string) bool {
+	prev := beforeNonSpace(prior)
+	next := firstNonSpace(after)
+	if prev == '\\' || next == '\\' {
+		return false
+	}
+	if containsHan(lastRunes(prior, 12)) || containsHan(firstRunes(after, 12)) {
+		return true
+	}
+	if strings.HasSuffix(strings.TrimRightFunc(prior, unicode.IsSpace), `\)`) ||
+		strings.HasPrefix(strings.TrimLeftFunc(after, unicode.IsSpace), `\(`) {
+		return true
+	}
+	return isCJKPunctuation(prev) || isCJKPunctuation(next)
+}
+
+func lastRuneOrZero(s string) rune {
+	if s == "" {
+		return 0
+	}
+	r, _ := utf8.DecodeLastRuneInString(s)
+	return r
+}
+
+func splitAtComment(s string) (string, string) {
+	for i := 0; i < len(s); i++ {
+		if s[i] == '%' && !isEscaped(s, i) {
+			return s[:i], s[i:]
+		}
+	}
+	return s, ""
+}
+
+func isChineseTextCommaContext(prev rune, next rune) bool {
+	return containsHan(string(prev)) || containsHan(string(next)) || isCJKPunctuation(prev) || isCJKPunctuation(next)
+}
+
+func containsHan(s string) bool {
+	for _, r := range s {
+		if unicode.In(r, unicode.Han) {
+			return true
+		}
+	}
+	return false
+}
+
+func isCJKPunctuation(r rune) bool {
+	switch r {
+	case '，', '。', '；', '：', '、', '？', '！', '（', '）', '《', '》', '“', '”':
+		return true
+	default:
+		return false
+	}
+}
+
+func scanNakedLatinMath(path string, lineNo int, source string, fullLine string, hits *[]hit, mode *mathMode) {
+	if !latinScanAllowed(source) {
+		return
+	}
+	seen := map[string]bool{}
+	scanLineOutsideMath(source, mode, func(token string, prior string, after string) {
+		if !canScanLatin(prior, after, token) {
+			return
+		}
+		key := token + "\x00" + strings.TrimSpace(fullLine)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		addHit(hits, "naked_latin_math", path, lineNo, fmt.Sprintf("token=%s %s", token, fullLine))
+	})
+}
+
+func containsDisplayMath(s string) bool {
+	return strings.Contains(s, `\[`) ||
+		strings.Contains(s, `\begin{align`) ||
+		strings.Contains(s, `\begin{equation`) ||
+		strings.Contains(s, `\begin{gather`)
+}
+
+func containsExamSourceNote(s string) bool {
+	return strings.Contains(s, "非统考题") ||
+		strings.Contains(s, "非统考") ||
+		strings.Contains(s, "补充题：（非")
+}
+
+func containsScoreNote(s string) bool {
+	for _, needle := range []string{
+		"本题满分", "本小题满分", "共  分", "共\\,", "每小题",
+		"本题共", "考试时间", "考生注意", "答题纸", "答题卡",
+		"请把答案", "请将答案", "写在横线上", "横线表示的空位",
+		"\\text{分}",
+	} {
+		if strings.Contains(s, needle) {
+			return true
+		}
+	}
+	return texCommandArgContains(s, `\tag{`, "分") || containsParenScoreNote(s)
+}
+
+func containsParenScoreNote(s string) bool {
+	runes := []rune(s)
+	for i, r := range runes {
+		if r != '（' && r != '(' {
+			continue
+		}
+		close := '）'
+		if r == '(' {
+			close = ')'
+		}
+		for j := i + 1; j < len(runes); j++ {
+			if runes[j] == close {
+				if isBareScoreText(string(runes[i+1 : j])) {
+					return true
+				}
+				break
+			}
+		}
+	}
+	return false
+}
+
+func isBareScoreText(s string) bool {
+	s = strings.TrimSpace(s)
+	if !strings.HasSuffix(s, "分") {
+		return false
+	}
+	prefix := strings.TrimSpace(strings.TrimSuffix(s, "分"))
+	if prefix == "" {
+		return false
+	}
+	for _, r := range prefix {
+		if unicode.IsDigit(r) || unicode.IsSpace(r) {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func texCommandArgContains(s string, command string, needle string) bool {
+	start := 0
+	for {
+		pos := strings.Index(s[start:], command)
+		if pos < 0 {
+			return false
+		}
+		argStart := start + pos + len(command)
+		depth := 1
+		for i := argStart; i < len(s); i++ {
+			switch s[i] {
+			case '{':
+				depth++
+			case '}':
+				depth--
+				if depth == 0 {
+					if strings.Contains(s[argStart:i], needle) {
+						return true
+					}
+					start = i + 1
+					goto nextCommand
+				}
+			}
+		}
+		return false
+	nextCommand:
+	}
+}
+
+func containsSolutionMarker(s string) bool {
+	return strings.Contains(s, "[解]") ||
+		strings.Contains(s, "[证]") ||
+		strings.Contains(s, "[解法") ||
+		strings.Contains(s, "[证明") ||
+		strings.Contains(s, "【解】") ||
+		strings.Contains(s, "【证】") ||
+		containsInlineSolutionMarker(s)
+}
+
+func containsInlineSolutionMarker(s string) bool {
+	runes := []rune(s)
+	for i, r := range runes {
+		if r != '解' {
+			continue
+		}
+		j := i + 1
+		for j < len(runes) && unicode.IsSpace(runes[j]) {
+			j++
+		}
+		if j >= len(runes) || (runes[j] != ':' && runes[j] != '：') {
+			continue
+		}
+		prev := rune(0)
+		for k := i - 1; k >= 0; k-- {
+			if unicode.IsSpace(runes[k]) {
+				continue
+			}
+			prev = runes[k]
+			break
+		}
+		if prev == '求' {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+func containsInlineChoiceOption(s string) bool {
+	if strings.Contains(s, `\choices`) || strings.Contains(s, `\choiceentry`) {
+		return false
+	}
+	count := 0
+	for _, needle := range []string{"(A)", "(B)", "(C)", "(D)", "（A）", "（B）", "（C）", "（D）"} {
+		if strings.Contains(s, needle) {
+			count++
+		}
+	}
+	return count >= 2
+}
+
+func containsBadFillBlank(s string) bool {
+	if strings.Contains(s, `\underline`) ||
+		strings.Contains(s, "________") ||
+		strings.Contains(s, "--------") ||
+		strings.Contains(s, "————") ||
+		strings.Contains(s, "（ ）") ||
+		strings.Contains(s, "（）") ||
+		strings.Contains(s, "= .") ||
+		strings.Contains(s, "=.") ||
+		strings.Contains(s, "是 .") {
+		return true
+	}
+	return false
+}
+
+func containsFillBlankMisuse(s string) bool {
+	if !strings.Contains(s, `\fillinblank{}`) {
+		return false
+	}
+	for _, needle := range []string{
+		`_\fillinblank{}`, `^\fillinblank{}`, `\fillinblank{}_`, `\fillinblank{}^`,
+		`/\fillinblank{}`, `\fillinblank{}/`,
+		`-\fillinblank{}`, `\fillinblank{}-`,
+		`content\fillinblank{}`, `img\fillinblank{}`, `paper\fillinblank{}`,
+		`\fillinblank{}paper`, `\fillinblank{}fig`, `q\fillinblank{}`,
+	} {
+		if strings.Contains(s, needle) {
+			return true
+		}
+	}
+	return hasLetterAdjacentToFillBlank(s)
+}
+
+func containsInlineLimWithoutDisplaystyle(s string) bool {
+	rest := s
+	for {
+		pos := strings.Index(rest, `\lim`)
+		if pos < 0 {
+			return false
+		}
+		before := rest[:pos]
+		after := rest[pos:]
+		afterLim := strings.TrimLeftFunc(after[len(`\lim`):], unicode.IsSpace)
+		if strings.HasPrefix(afterLim, "_") && !strings.HasSuffix(strings.TrimSpace(before), `\displaystyle`) {
+			return true
+		}
+		rest = after[len(`\lim`):]
+	}
+}
+
+func containsOldTrigSymbol(s string) bool {
+	for _, needle := range []string{
+		`\operatorname{tg`, `\operatorname{ig`, `\operatorname{ctg`, `\operatorname{cig`, `\operatorname{arctg`, `\operatorname{arcig`,
+		`\mathrm{tg`, `\mathrm{ig`, `\mathrm{ctg`, `\mathrm{cig`, `\mathrm{arctg`, `\mathrm{arcig`,
+		`\text{tg`, `\text{ig`, `\text{ctg`, `\text{cig`, `\text{arctg`, `\text{arcig`,
+		`\tg`, `\ig`, `\ctg`, `\cig`,
+	} {
+		if strings.Contains(s, needle) {
+			return true
+		}
+	}
+	return containsOldTrigWord(s)
+}
+
+func containsOldTrigWord(s string) bool {
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && size == 0 {
+			break
+		}
+		if r == '\\' {
+			i += size
+			for i < len(s) {
+				rr, ss := utf8.DecodeRuneInString(s[i:])
+				if !unicode.IsLetter(rr) {
+					break
+				}
+				i += ss
+			}
+			continue
+		}
+		if isASCIIAlpha(s[i]) {
+			start := i
+			for i < len(s) && isASCIIAlpha(s[i]) {
+				i++
+			}
+			if isOldTrigToken(s[start:i]) {
+				return true
+			}
+			continue
+		}
+		i += size
+	}
+	return false
+}
+
+func isOldTrigToken(token string) bool {
+	if oldTrigReplacement(token) != "" {
+		return true
+	}
+	for _, prefix := range []string{"arcctg", "arctg", "arcig", "ctg", "cig", "tg", "ig"} {
+		if strings.HasPrefix(token, prefix) && isSingleLetterTrigArg(token[len(prefix):]) {
+			return true
+		}
+	}
+	return false
+}
+
+func oldTrigReplacement(token string) string {
+	switch token {
+	case "tg", "ig":
+		return `\tan`
+	case "ctg", "cig":
+		return `\cot`
+	case "arctg", "arcig":
+		return `\arctan`
+	case "arcctg":
+		return `\operatorname{arccot}`
+	default:
+		return ""
+	}
+}
+
+func isSingleLetterTrigArg(arg string) bool {
+	return len(arg) == 1 && isASCIIAlpha(arg[0])
+}
+
+func isLayoutCommandLine(s string) bool {
+	trimmed := strings.TrimSpace(s)
+	for _, prefix := range []string{`\bitmap`, `\repaint`, `\includegraphics`, `\choices`, `\choiceentry`} {
+		if strings.HasPrefix(trimmed, prefix) {
+			return true
+		}
+	}
+	return strings.Contains(trimmed, "max width") || strings.Contains(trimmed, "max totalheight") || strings.Contains(trimmed, "img/")
+}
+
+func containsInlineSubquestionList(s string) bool {
+	if strings.Contains(s, `\begin{enumerate}`) {
+		return false
+	}
+	plain := stripInlineMath(s)
+	if !hasOrderedLabelSequence(plain) {
+		return false
+	}
+	for _, cue := range []string{"求", "证明", "求证", "写出", "计算", "判断", "作", "问", "试问"} {
+		if strings.Contains(plain, "（1）"+cue) || strings.Contains(plain, "(1)"+cue) ||
+			strings.Contains(plain, "1）"+cue) || strings.Contains(plain, "1)"+cue) {
+			return true
+		}
+	}
+	return false
+}
+
+func containsInlineConditionList(s string) bool {
+	if strings.Contains(s, `\begin{circlelist}`) {
+		return false
+	}
+	plain := stripInlineMath(s)
+	if countCircledMarkers(s) >= 2 {
+		return true
+	}
+	if hasConditionCue(plain) && hasOrderedLabelSequence(plain) {
+		return true
+	}
+	return false
+}
+
+func containsUnitFillBlankLayout(s string) bool {
+	const blank = `\fillinblank{}`
+	pos := strings.Index(s, blank)
+	if pos < 0 {
+		return false
+	}
+	before := s
+	if pos > 48 {
+		before = s[pos-48 : pos]
+	} else {
+		before = s[:pos]
+	}
+	if containsUnitToken(before) {
+		return true
+	}
+	after := s[pos+len(blank):]
+	if strings.HasPrefix(strings.TrimLeftFunc(after, unicode.IsSpace), `\(`) {
+		return false
+	}
+	return false
+}
+
+func containsBareUnitText(plain string) bool {
+	runes := []rune(plain)
+	for i, r := range runes {
+		if !unicode.IsDigit(r) {
+			continue
+		}
+		j := i + 1
+		for j < len(runes) && (unicode.IsDigit(runes[j]) || runes[j] == '.') {
+			j++
+		}
+		for j < len(runes) && unicode.IsSpace(runes[j]) {
+			j++
+		}
+		for _, unit := range []string{"cm", "mm", "m", "km"} {
+			if hasRunePrefix(runes[j:], unit) {
+				return true
+			}
+		}
+	}
+	return strings.Contains(plain, "cm^2") || strings.Contains(plain, "m^2") ||
+		strings.Contains(plain, "cm²") || strings.Contains(plain, "m²")
+}
+
+func hasOrderedLabelSequence(s string) bool {
+	return (strings.Contains(s, "（1）") && strings.Contains(s, "（2）")) ||
+		(strings.Contains(s, "(1)") && strings.Contains(s, "(2)")) ||
+		(strings.Contains(s, "1）") && strings.Contains(s, "2）")) ||
+		(strings.Contains(s, "1)") && strings.Contains(s, "2)")) ||
+		(strings.Contains(s, "①") && strings.Contains(s, "②"))
+}
+
+func hasConditionCue(s string) bool {
+	for _, cue := range []string{"下列命题", "下列条件", "下列结论", "下列说法", "以下命题", "以下条件", "以下结论", "有下列", "有以下", "满足下列", "满足以下"} {
+		if strings.Contains(s, cue) {
+			return true
+		}
+	}
+	return false
+}
+
+func countCircledMarkers(s string) int {
+	count := strings.Count(s, `\circled{`)
+	for _, r := range s {
+		switch r {
+		case '①', '②', '③', '④', '⑤':
+			count++
+		}
+	}
+	return count
+}
+
+func containsUnitToken(s string) bool {
+	for _, unit := range []string{`cm`, `mm`, `km`, `m^2`, `cm^2`, `m²`, `cm²`, `\mathrm{cm`, `\text{ cm`, `\text{cm`} {
+		if strings.Contains(s, unit) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasRunePrefix(runes []rune, prefix string) bool {
+	p := []rune(prefix)
+	if len(runes) < len(p) {
+		return false
+	}
+	for i := range p {
+		if runes[i] != p[i] {
+			return false
+		}
+	}
+	if len(runes) == len(p) {
+		return true
+	}
+	next := runes[len(p)]
+	return !unicode.IsLetter(next)
+}
+
+func containsBadSubnumDun(s string) bool {
+	runes := []rune(s)
+	for i, r := range runes {
+		if !unicode.IsDigit(r) || (i > 0 && isWordRune(runes[i-1])) {
+			continue
+		}
+		j := i + 1
+		for j < len(runes) && unicode.IsDigit(runes[j]) {
+			j++
+		}
+		tail := string(runes[j:])
+		if strings.HasPrefix(tail, "）、") || strings.HasPrefix(tail, ")、") {
+			return true
+		}
+	}
+	return false
+}
+
+func containsBadSubnumASCII(s string) bool {
+	runes := []rune(s)
+	for i, r := range runes {
+		if r != '(' {
+			continue
+		}
+		j := i + 1
+		if j >= len(runes) || !unicode.IsDigit(runes[j]) {
+			continue
+		}
+		for j < len(runes) && unicode.IsDigit(runes[j]) {
+			j++
+		}
+		if j >= len(runes) || runes[j] != ')' {
+			continue
+		}
+		rest := strings.TrimLeftFunc(string(runes[j+1:]), unicode.IsSpace)
+		if rest == "" {
+			continue
+		}
+		first, _ := firstRune(rest)
+		if isCJK(first) || first == '[' || first == '【' {
+			return true
+		}
+	}
+	return false
+}
+
+func containsBadSubnumFullwidth(s string) bool {
+	runes := []rune(s)
+	for i, r := range runes {
+		if r != '（' {
+			continue
+		}
+		j := i + 1
+		if j >= len(runes) || !isSubnumLabelRune(runes[j]) {
+			continue
+		}
+		for j < len(runes) && isSubnumLabelRune(runes[j]) {
+			j++
+		}
+		if j >= len(runes) || runes[j] != '）' {
+			continue
+		}
+		rest := strings.TrimLeftFunc(string(runes[j+1:]), unicode.IsSpace)
+		if rest == "" {
+			continue
+		}
+		first, _ := firstRune(rest)
+		if isCJK(first) || first == '[' || first == '【' || first == '\\' {
+			return true
+		}
+	}
+	return false
+}
+
+func isSubnumLabelRune(r rune) bool {
+	return unicode.IsDigit(r) ||
+		(r >= 'a' && r <= 'z') ||
+		(r >= 'A' && r <= 'Z') ||
+		(r >= 'Ⅰ' && r <= 'Ⅻ') ||
+		(r >= 'ⅰ' && r <= 'ⅻ')
+}
+
+func containsNakedAxis(s string) bool {
+	for _, needle := range []string{
+		"x 轴", "y 轴", "z 轴", "x轴", "y轴", "z轴",
+		"X 轴", "Y 轴", "Z 轴", "X轴", "Y轴", "Z轴",
+	} {
+		if strings.Contains(s, needle) {
+			return true
+		}
+	}
+	return false
+}
+
+func containsThenVarEq(s string) bool {
+	for _, marker := range []string{"则", "那么"} {
+		rest := s
+		for {
+			pos := strings.Index(rest, marker)
+			if pos < 0 {
+				break
+			}
+			after := strings.TrimLeftFunc(rest[pos+len(marker):], unicode.IsSpace)
+			runes := []rune(after)
+			if len(runes) >= 2 && isLatin(runes[0]) {
+				j := 1
+				for j < len(runes) && unicode.IsSpace(runes[j]) {
+					j++
+				}
+				if j < len(runes) && runes[j] == '=' {
+					return true
+				}
+			}
+			rest = rest[pos+len(marker):]
+		}
+	}
+	runes := []rune(strings.TrimSpace(s))
+	return len(runes) >= 2 && isLatin(runes[0]) && runes[1] == '='
+}
+
+func latinScanAllowed(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" {
+		return false
+	}
+	if strings.HasPrefix(trimmed, `%`) {
+		return false
+	}
+	for _, prefix := range []string{
+		`\bitmap`, `\repaint`, `\includegraphics`, `\choices`, `\choiceentry`,
+		`\answer`, `\section`, `\chapter`, `\item`,
+	} {
+		if strings.HasPrefix(trimmed, prefix) {
+			return false
+		}
+	}
+	if strings.Contains(line, "img/") || strings.Contains(line, "content/") || strings.Contains(line, "max width") {
+		return false
+	}
+	return true
+}
+
+func scanLineOutsideMath(line string, mode *mathMode, onToken func(token string, prior string, after string)) {
+	var out strings.Builder
+	for i := 0; i < len(line); {
+		if *mode != mathNone {
+			next, ok := findMathEnd(line[i:], *mode)
+			if !ok {
+				return
+			}
+			out.WriteString(line[i : i+next])
+			i += next
+			*mode = mathNone
+			continue
+		}
+
+		nextMath, nextMode, openingLen := findMathStart(line[i:])
+		if nextMath == 0 {
+			if openingLen <= 0 {
+				return
+			}
+			out.WriteString(line[i : i+openingLen])
+			i += openingLen
+			*mode = nextMode
+			continue
+		}
+		if nextMath > 0 {
+			segment := line[i : i+nextMath]
+			scanTextSegmentForLatin(segment, out.String(), onToken)
+			out.WriteString(segment)
+			i += nextMath
+			continue
+		}
+
+		scanTextSegmentForLatin(line[i:], out.String(), onToken)
+		return
+	}
+}
+
+func scanTextSegmentForLatin(segment string, prior string, onToken func(token string, prior string, after string)) {
+	var out strings.Builder
+	for i := 0; i < len(segment); {
+		if segment[i] == '%' && !isEscaped(segment, i) {
+			return
+		}
+		if segment[i] == '\\' {
+			size := texCommandSize(segment[i:])
+			out.WriteString(segment[i : i+size])
+			i += size
+			continue
+		}
+		token, size, ok := readLatinMathToken(segment[i:])
+		if ok {
+			onToken(token, prior+out.String(), segment[i+size:])
+			out.WriteString(segment[i : i+size])
+			i += size
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(segment[i:])
+		out.WriteRune(r)
+		i += size
+	}
+}
+
+func isEscaped(s string, pos int) bool {
+	backslashes := 0
+	for i := pos - 1; i >= 0 && s[i] == '\\'; i-- {
+		backslashes++
+	}
+	return backslashes%2 == 1
+}
+
+func texCommandSize(s string) int {
+	if len(s) == 0 || s[0] != '\\' {
+		return 0
+	}
+	i := 1
+	for i < len(s) {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if !unicode.IsLetter(r) {
+			break
+		}
+		i += size
+	}
+	if i == 1 && len(s) > 1 {
+		_, size := utf8.DecodeRuneInString(s[1:])
+		return 1 + size
+	}
+	return i
+}
+
+func readLatinMathToken(s string) (string, int, bool) {
+	if s == "" || !isASCIIAlpha(s[0]) {
+		return "", 0, false
+	}
+	i := 0
+	for i < len(s) {
+		c := s[i]
+		if isASCIIAlpha(c) || isASCIIDigit(c) || c == '\'' {
+			i++
+			continue
+		}
+		if c == '_' {
+			next := readSubscriptTail(s[i:])
+			if next == 0 {
+				break
+			}
+			i += next
+			continue
+		}
+		break
+	}
+	if i == 0 {
+		return "", 0, false
+	}
+	token := s[:i]
+	if !looksLikeMathLatin(token) {
+		return "", 0, false
+	}
+	return token, i, true
+}
+
+func readSubscriptTail(s string) int {
+	if !strings.HasPrefix(s, "_") || len(s) == 1 {
+		return 0
+	}
+	if s[1] == '{' {
+		i := 2
+		for i < len(s) && s[i] != '}' {
+			if !isASCIIDigit(s[i]) && !isASCIIAlpha(s[i]) {
+				return 0
+			}
+			i++
+		}
+		if i < len(s) && s[i] == '}' {
+			return i + 1
+		}
+		return 0
+	}
+	if isASCIIDigit(s[1]) || isASCIIAlpha(s[1]) {
+		return 2
+	}
+	return 0
+}
+
+func looksLikeMathLatin(token string) bool {
+	if token == "" {
+		return false
+	}
+	switch token {
+	case "cm", "mm", "km", "kg", "max", "min", "width", "height", "true", "false",
+		"sin", "cos", "tan", "cot", "tg", "ctg", "lg", "log", "ln", "Rt", "No":
+		return false
+	}
+	hasUpper := false
+	hasLower := false
+	hasMathMark := false
+	for i := 0; i < len(token); i++ {
+		c := token[i]
+		if c >= 'A' && c <= 'Z' {
+			hasUpper = true
+		}
+		if c >= 'a' && c <= 'z' {
+			hasLower = true
+		}
+		if isASCIIDigit(c) || c == '_' || c == '\'' {
+			hasMathMark = true
+		}
+	}
+	if hasMathMark {
+		return true
+	}
+	if hasUpper && !hasLower && len(token) <= 8 {
+		return true
+	}
+	if hasLower && !hasUpper && len(token) == 1 {
+		return true
+	}
+	return false
+}
+
+func canScanLatin(prior string, after string, token string) bool {
+	prev := previousRune(prior)
+	next := firstRuneOrZero(after)
+	if prev == '\\' {
+		return false
+	}
+	if isASCIIWordRune(prev) || isASCIIWordRune(next) {
+		return false
+	}
+	if looksLikeRomanLabelToken(prior, after, token) {
+		return false
+	}
+	nextNonSpace := firstNonSpace(after)
+	if looksLikeChoiceAnswerToken(prior, after, token) || looksLikeUnitToken(prior, after, token) {
+		return false
+	}
+	if looksLikeChoiceLabelText(prior, after, token) {
+		return false
+	}
+	if isSingleChoiceLetter(token) && (prev == '(' || prev == '（' || nextNonSpace == ')' || nextNonSpace == '）' || nextNonSpace == '.' || nextNonSpace == '．') {
+		return false
+	}
+	switch nextNonSpace {
+	case '<', '>', '^', '_':
+		return false
+	}
+	if followsMathCommand(prior) {
+		return false
+	}
+	if nextNonSpace == '=' {
+		return true
+	}
+	return hasLatinMathContext(prior, after, token)
+}
+
+func looksLikeChoiceLabelText(prior string, after string, token string) bool {
+	if !isSingleChoiceLetter(token) {
+		return false
+	}
+	prev := beforeNonSpace(prior)
+	next := firstNonSpace(after)
+	trimmedPrior := strings.TrimRightFunc(prior, unicode.IsSpace)
+	trimmedAfter := strings.TrimLeftFunc(after, unicode.IsSpace)
+	if strings.HasSuffix(trimmedPrior, "对于") || strings.HasSuffix(trimmedPrior, "选项") {
+		return true
+	}
+	if isChoiceLabelBoundary(prev) {
+		switch next {
+		case ':', '：', '、':
+			return true
+		}
+	}
+	if hasChoiceVerdictAfter(trimmedAfter) || hasChoiceListVerdictAfter(trimmedAfter) {
+		return true
+	}
+	if hasChoiceItemVerdictAfter(trimmedAfter) {
+		return true
+	}
+	if hasChoiceJudgementAfter(trimmedAfter) {
+		return true
+	}
+	if isChoiceLabelBoundary(prev) || strings.HasSuffix(strings.TrimRightFunc(prior, unicode.IsSpace), "选项") {
+		for _, prefix := range []string{"图", "中", "项"} {
+			if strings.HasPrefix(trimmedAfter, prefix) {
+				return true
+			}
+		}
+	}
+	if looksLikeNonMathTextLabel(prior, after, token) {
+		return true
+	}
+	return false
+}
+
+func looksLikeChoiceAnswerToken(prior string, after string, token string) bool {
+	if len(token) <= 1 || len(token) > 4 {
+		return false
+	}
+	for i := 0; i < len(token); i++ {
+		if token[i] < 'A' || token[i] > 'D' {
+			return false
+		}
+	}
+	trimmedPrior := strings.TrimRightFunc(prior, unicode.IsSpace)
+	if !(strings.HasSuffix(trimmedPrior, "故选") ||
+		strings.HasSuffix(trimmedPrior, "选") ||
+		strings.HasSuffix(trimmedPrior, "答案") ||
+		strings.HasSuffix(trimmedPrior, "应选")) {
+		return false
+	}
+	next := firstNonSpace(after)
+	return next == 0 || isVerdictTerminator(next) || next == '}'
+}
+
+func looksLikeUnitToken(prior string, after string, token string) bool {
+	switch token {
+	case "m", "s", "h":
+	default:
+		return false
+	}
+	prev := beforeNonSpace(prior)
+	next := firstNonSpace(after)
+	if prev == '/' || next == '/' {
+		return true
+	}
+	window := lastRunes(prior, 6) + firstRunes(after, 6)
+	return strings.Contains(window, "单位")
+}
+
+func isChoiceLabelBoundary(r rune) bool {
+	return isLabelBoundary(r) || r == ',' || r == '，'
+}
+
+func hasChoiceVerdictAfter(s string) bool {
+	for _, prefix := range []string{"正确", "错误", "对", "错"} {
+		if !strings.HasPrefix(s, prefix) {
+			continue
+		}
+		rest := s[len(prefix):]
+		if rest == "" {
+			return true
+		}
+		next, _ := utf8.DecodeRuneInString(rest)
+		return unicode.IsSpace(next) || isVerdictTerminator(next)
+	}
+	return false
+}
+
+func hasChoiceListVerdictAfter(s string) bool {
+	if !strings.HasPrefix(s, "、") {
+		return false
+	}
+	rest := strings.TrimLeftFunc(s[len("、"):], unicode.IsSpace)
+	if rest == "" || !isASCIIAlpha(rest[0]) {
+		return false
+	}
+	token := rest[:1]
+	if !isSingleChoiceLetter(token) {
+		return false
+	}
+	return hasChoiceVerdictAfter(strings.TrimLeftFunc(rest[1:], unicode.IsSpace))
+}
+
+func hasChoiceItemVerdictAfter(s string) bool {
+	if !strings.HasPrefix(s, "项") {
+		return false
+	}
+	return hasChoiceVerdictAfter(strings.TrimLeftFunc(s[len("项"):], unicode.IsSpace))
+}
+
+func hasChoiceJudgementAfter(s string) bool {
+	for _, prefix := range []string{"有可能", "不一定成立", "一定成立", "成立", "不成立", "选项正确", "选项错误"} {
+		if strings.HasPrefix(s, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func looksLikeNonMathTextLabel(prior string, after string, token string) bool {
+	if !isSingleChoiceLetter(token) {
+		return false
+	}
+	window := lastRunes(prior, 8) + firstRunes(after, 12)
+	for _, cue := range []string{"中学", "学校", "两校", "标准"} {
+		if strings.Contains(window, cue) {
+			return true
+		}
+	}
+	return false
+}
+
+func isVerdictTerminator(r rune) bool {
+	switch r {
+	case '.', '．', '。', ',', '，', ';', '；', ':', '：', '、', ')', '）':
+		return true
+	default:
+		return false
+	}
+}
+
+func looksLikeRomanLabelToken(prior string, after string, token string) bool {
+	if !isRomanToken(token) {
+		return false
+	}
+	prev := beforeNonSpace(prior)
+	next := firstNonSpace(after)
+	if (prev == '(' || prev == '（') && (next == ')' || next == '）') {
+		return true
+	}
+	return isLabelBoundary(prev) && (next == ')' || next == '）')
+}
+
+func isRomanToken(token string) bool {
+	if token == "" || len(token) > 5 {
+		return false
+	}
+	for i := 0; i < len(token); i++ {
+		switch token[i] {
+		case 'I', 'V', 'X', 'i', 'v', 'x':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func isSingleChoiceLetter(token string) bool {
+	return len(token) == 1 && token[0] >= 'A' && token[0] <= 'D'
+}
+
+func followsMathCommand(prior string) bool {
+	trimmed := strings.TrimRightFunc(prior, unicode.IsSpace)
+	for _, suffix := range []string{
+		`\sin`, `\cos`, `\tan`, `\cot`, `\tg`, `\ctg`, `\log`, `\ln`, `\lg`,
+		`\frac`, `\sqrt`, `\triangle`, `\angle`,
+	} {
+		if strings.HasSuffix(trimmed, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasLatinMathContext(prior string, after string, token string) bool {
+	if tokenHasMathMark(token) {
+		return true
+	}
+	window := lastRunes(prior, 18) + firstRunes(after, 18)
+	for _, cue := range []string{
+		"点", "直线", "线段", "射线", "曲线", "圆", "圆心", "半径", "直径", "弦", "弧",
+		"边", "角", "顶点", "底面", "侧面", "平面", "截面", "棱", "侧棱", "坐标",
+		"横坐标", "纵坐标", "轴", "函数", "数列", "方程", "不等式", "集合", "参数",
+		"变量", "自然数", "整数", "实数", "复数", "项", "乘积", "长度", "高度", "面积",
+		"体积", "中点", "端点", "交", "垂直", "平行", "过", "连", "连接", "沿", "到",
+		"在", "与", "为", "是", "的", "求", "设", "若", "则", "单位", "米",
+	} {
+		if strings.Contains(window, cue) {
+			return true
+		}
+	}
+	return false
+}
+
+func tokenHasMathMark(token string) bool {
+	for i := 0; i < len(token); i++ {
+		if isASCIIDigit(token[i]) || token[i] == '_' || token[i] == '\'' {
+			return true
+		}
+	}
+	return false
+}
+
+func firstRunes(s string, n int) string {
+	var out strings.Builder
+	count := 0
+	for _, r := range s {
+		if count >= n {
+			break
+		}
+		out.WriteRune(r)
+		count++
+	}
+	return out.String()
+}
+
+func lastRunes(s string, n int) string {
+	runes := []rune(s)
+	if len(runes) <= n {
+		return s
+	}
+	return string(runes[len(runes)-n:])
+}
+
+func findMathStart(s string) (int, mathMode, int) {
+	best := -1
+	mode := mathNone
+	openingLen := 0
+	for _, candidate := range []struct {
+		needle string
+		mode   mathMode
+	}{
+		{`\(`, mathInlineParen},
+		{`\[`, mathDisplayBracket},
+		{`\begin{align`, mathEnv},
+		{`\begin{aligned`, mathEnv},
+		{`\begin{equation`, mathEnv},
+		{`\begin{gather`, mathEnv},
+		{`\begin{cases`, mathEnv},
+		{`\begin{array`, mathEnv},
+		{`\begin{matrix`, mathEnv},
+		{`\begin{pmatrix`, mathEnv},
+		{`\begin{bmatrix`, mathEnv},
+		{`\begin{vmatrix`, mathEnv},
+		{`\begin{split`, mathEnv},
+		{`\begin{multline`, mathEnv},
+		{`$$`, mathDoubleDollar},
+		{`$`, mathDollar},
+	} {
+		pos := strings.Index(s, candidate.needle)
+		if pos >= 0 && (best < 0 || pos < best) {
+			best = pos
+			mode = candidate.mode
+			openingLen = len(candidate.needle)
+		}
+	}
+	return best, mode, openingLen
+}
+
+func findMathEnd(s string, mode mathMode) (int, bool) {
+	switch mode {
+	case mathInlineParen:
+		return findEndAfter(s, `\)`)
+	case mathDisplayBracket:
+		return findEndAfter(s, `\]`)
+	case mathDollar:
+		return findEndAfter(s, `$`)
+	case mathDoubleDollar:
+		return findEndAfter(s, `$$`)
+	case mathEnv:
+		return findAnyEnvEnd(s)
+	default:
+		return 0, true
+	}
+}
+
+func findEndAfter(s string, end string) (int, bool) {
+	pos := strings.Index(s, end)
+	if pos < 0 {
+		return len(s), false
+	}
+	return pos + len(end), true
+}
+
+func findAnyEnvEnd(s string) (int, bool) {
+	best := -1
+	bestEnd := ""
+	for _, end := range []string{
+		`\end{align}`, `\end{align*}`, `\end{aligned}`, `\end{equation}`, `\end{equation*}`,
+		`\end{gather}`, `\end{gather*}`, `\end{cases}`, `\end{array}`, `\end{matrix}`,
+		`\end{pmatrix}`, `\end{bmatrix}`, `\end{vmatrix}`, `\end{split}`, `\end{multline}`,
+		`\end{multline*}`,
+	} {
+		pos := strings.Index(s, end)
+		if pos >= 0 && (best < 0 || pos < best) {
+			best = pos
+			bestEnd = end
+		}
+	}
+	if best < 0 {
+		return len(s), false
+	}
+	return best + len(bestEnd), true
+}
+
+func hasLetterAdjacentToFillBlank(s string) bool {
+	needle := `\fillinblank{}`
+	start := 0
+	for {
+		pos := strings.Index(s[start:], needle)
+		if pos < 0 {
+			return false
+		}
+		abs := start + pos
+		before := previousRune(s[:abs])
+		after := nextRune(s[abs+len(needle):])
+		if isLatin(before) || isLatin(after) {
+			return true
+		}
+		start = abs + len(needle)
+	}
+}
+
+func stripInlineMath(s string) string {
+	var out strings.Builder
+	for i := 0; i < len(s); {
+		rest := s[i:]
+		if strings.HasPrefix(rest, `\(`) {
+			if end := strings.Index(rest[2:], `\)`); end >= 0 {
+				i += 2 + end + 2
+				out.WriteByte(' ')
+				continue
+			}
+		}
+		if strings.HasPrefix(rest, "$") {
+			if end := strings.Index(rest[1:], "$"); end >= 0 {
+				i += 1 + end + 1
+				out.WriteByte(' ')
+				continue
+			}
+		}
+		r, size := firstRune(rest)
+		out.WriteRune(r)
+		i += size
+	}
+	return out.String()
+}
+
+func previousRune(s string) rune {
+	var last rune
+	for _, r := range s {
+		last = r
+	}
+	return last
+}
+
+func nextRune(s string) rune {
+	for _, r := range s {
+		return r
+	}
+	return 0
+}
+
+func sectionName(line string) (string, bool) {
+	start := strings.Index(line, "{")
+	if start < 0 {
+		return "", false
+	}
+	end := strings.Index(line[start+1:], "}")
+	if end < 0 {
+		return "", false
+	}
+	return line[start+1 : start+1+end], true
+}
+
+func allowedSection(name string) bool {
+	switch name {
+	case "单选题", "多选题", "填空题", "解答题", "参考题", "选作题", "附加题":
+		return true
+	default:
+		return false
+	}
+}
+
+func isSpecialProblemSection(name string) bool {
+	switch name {
+	case "参考题", "选作题", "附加题":
+		return true
+	default:
+		return false
+	}
+}
+
+func containsExamOrganizationLine(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" || strings.HasPrefix(trimmed, "%") {
+		return false
+	}
+	switch {
+	case strings.HasPrefix(trimmed, `\additionalproblemsection`),
+		strings.HasPrefix(trimmed, `\referenceproblemsection`),
+		strings.HasPrefix(trimmed, `\optionalproblemsection`):
+		return true
+	case strings.HasPrefix(trimmed, `\section{选作题}`),
+		strings.HasPrefix(trimmed, `\section{选考题}`),
+		strings.HasPrefix(trimmed, `\section{附加题}`),
+		strings.HasPrefix(trimmed, `\section{参考题}`),
+		strings.HasPrefix(trimmed, `\section*{选作题}`),
+		strings.HasPrefix(trimmed, `\section*{选考题}`),
+		strings.HasPrefix(trimmed, `\section*{附加题}`),
+		strings.HasPrefix(trimmed, `\section*{参考题}`):
+		return true
+	case strings.HasPrefix(trimmed, `\subsection*{`) &&
+		(strings.Contains(trimmed, "必考题") || strings.Contains(trimmed, "选考题") ||
+			strings.Contains(trimmed, "选作题") || strings.Contains(trimmed, "附加题") ||
+			strings.Contains(trimmed, "参考题")):
+		return true
+	case strings.HasPrefix(trimmed, `\noindent\textbf{【选修`):
+		return true
+	case strings.Contains(trimmed, "请考生") && (strings.Contains(trimmed, "任选") || strings.Contains(trimmed, "选做")):
+		return true
+	case strings.Contains(trimmed, "任选一题") || strings.Contains(trimmed, "选作一题") ||
+		strings.Contains(trimmed, "多做") && strings.Contains(trimmed, "计分"):
+		return true
+	default:
+		return false
+	}
+}
+
+func addHit(hits *[]hit, category string, path string, line int, text string) {
+	*hits = append(*hits, hit{
+		category: category,
+		zone:     hitZone(category),
+		path:     path,
+		line:     line,
+		text:     strings.Join(strings.Fields(text), " "),
+	})
+}
+
+func hitZone(category string) string {
+	switch {
+	case strings.Contains(category, "solution"):
+		return "solution"
+	case strings.Contains(category, "answer"):
+		return "answer"
+	case strings.Contains(category, "choice"):
+		return "choices"
+	case strings.Contains(category, "stem") ||
+		strings.Contains(category, "subnum") ||
+		strings.Contains(category, "fill") ||
+		strings.Contains(category, "unit") ||
+		strings.Contains(category, "axis") ||
+		strings.Contains(category, "latin") ||
+		strings.Contains(category, "lim") ||
+		strings.Contains(category, "condition") ||
+		strings.Contains(category, "old_trig") ||
+		strings.Contains(category, "text_halfwidth"):
+		return "problem"
+	default:
+		return "global"
+	}
+}
+
+func formatHitsJSONL(hits []hit) (string, error) {
+	var out strings.Builder
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	for _, h := range hits {
+		row := hitJSON{
+			Category: h.category,
+			Zone:     h.zone,
+			Path:     filepath.ToSlash(h.path),
+			Line:     h.line,
+			Text:     h.text,
+		}
+		if row.Zone == "" {
+			row.Zone = hitZone(row.Category)
+		}
+		if err := enc.Encode(row); err != nil {
+			return "", err
+		}
+	}
+	return out.String(), nil
+}
+
+func truncate(s string, max int) string {
+	runes := []rune(s)
+	if len(runes) <= max {
+		return s
+	}
+	return string(runes[:max]) + "..."
+}
+
+func firstRune(s string) (rune, int) {
+	for _, r := range s {
+		return r, len(string(r))
+	}
+	return 0, 0
+}
+
+func firstRuneOrZero(s string) rune {
+	for _, r := range s {
+		return r
+	}
+	return 0
+}
+
+func beforeNonSpace(s string) rune {
+	for len(s) > 0 {
+		r, size := utf8.DecodeLastRuneInString(s)
+		if !unicode.IsSpace(r) {
+			return r
+		}
+		s = s[:len(s)-size]
+	}
+	return 0
+}
+
+func firstNonSpace(s string) rune {
+	for _, r := range s {
+		if !unicode.IsSpace(r) {
+			return r
+		}
+	}
+	return 0
+}
+
+func isLabelBoundary(r rune) bool {
+	if r == 0 {
+		return true
+	}
+	switch r {
+	case '\n', ' ', '\t', '　', ':', '：', ';', '；', '.', '。', '?', '？', '!', '！', '、', '{':
+		return true
+	default:
+		return false
+	}
+}
+
+func isWordRune(r rune) bool {
+	return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r)
+}
+
+func isASCIIAlpha(b byte) bool {
+	return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')
+}
+
+func isASCIIDigit(b byte) bool {
+	return b >= '0' && b <= '9'
+}
+
+func isASCIIWordRune(r rune) bool {
+	return (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_'
+}
+
+func isLatin(r rune) bool {
+	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
+}
+
+func isCJK(r rune) bool {
+	return r >= '\u4e00' && r <= '\u9fff'
+}
+
+func exitErr(err error) {
+	fmt.Fprintln(os.Stderr, err)
+	os.Exit(1)
+}
