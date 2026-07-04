@@ -257,6 +257,44 @@ func TestApplyPrecisionQueueEventsAcceptsClosePathAgentForm(t *testing.T) {
 	}
 }
 
+func TestApplyPrecisionQueueEventsClearsBlockedAndRisk(t *testing.T) {
+	dir := t.TempDir()
+	active := filepath.Join(dir, "active.tsv")
+	passed := filepath.Join(dir, "passed.tsv")
+	fresh := filepath.Join(dir, "fresh.tsv")
+	blocked := filepath.Join(dir, "blocked.tsv")
+	risks := filepath.Join(dir, "risks.tsv")
+	events := filepath.Join(dir, "events.tsv")
+	worklist := filepath.Join(dir, "worklist.tsv")
+
+	writeTestFile(t, active, "")
+	writeTestFile(t, passed, "")
+	writeTestFile(t, fresh, "")
+	writeTestFile(t, blocked, "content/a.tex\told_block\ncontent/b.tex\tkeep_block\n")
+	writeTestFile(t, risks, "index/1977.tex\told_risk\nindex/1978.tex\tkeep_risk\n")
+	writeTestFile(t, worklist, "year\torder\tcontent_path\tsource_pdf\ttitle\tscan_hits\tpriority\tstatus\tstage1\tstage2\tnext_action\n")
+	writeTestFile(t, events, "block-clear\tcontent/a.tex\tfixed\nrisk-clear\tindex/1977.tex\tfixed\n")
+
+	err := applyPrecisionQueueEvents(precisionQueueEventOptions{
+		EventPath:    events,
+		WorklistPath: worklist,
+		ActivePath:   active,
+		PassedPath:   passed,
+		FreshPath:    fresh,
+		BlockedPath:  blocked,
+		RiskPath:     risks,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := readFileForTest(t, blocked); strings.Contains(got, "content/a.tex") || !strings.Contains(got, "content/b.tex\tkeep_block") {
+		t.Fatalf("blocked = %q", got)
+	}
+	if got := readFileForTest(t, risks); strings.Contains(got, "index/1977.tex") || !strings.Contains(got, "index/1978.tex\tkeep_risk") {
+		t.Fatalf("risks = %q", got)
+	}
+}
+
 func TestApplyPrecisionQueueEventsFreshFileDoesNotRequeuePassedPath(t *testing.T) {
 	dir := t.TempDir()
 	active := filepath.Join(dir, "active.tsv")

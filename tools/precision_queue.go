@@ -541,6 +541,10 @@ func applyPrecisionQueueEvents(opts precisionQueueEventOptions) error {
 			riskLines = removePrecisionLinesByPath(riskLines, event.Path)
 		case "risk":
 			riskLines = appendUniquePrecisionLine(riskLines, event.Path+"\t"+event.Reason)
+		case "risk-clear":
+			riskLines = removePrecisionLinesByPath(riskLines, event.Path)
+		case "block-clear":
+			blockedLines = removePrecisionLinesByPath(blockedLines, event.Path)
 		case "block", "errored":
 			active = closePrecisionPath(active, event.Path)
 			passedLines = removePrecisionLinesByPath(passedLines, event.Path)
@@ -628,7 +632,7 @@ func readPrecisionQueueEvents(path string) ([]precisionQueueEvent, error) {
 				return nil, fmt.Errorf("fresh-remove event needs 2 fields: %q", line)
 			}
 			event.Path = fields[1]
-		case "pass", "risk", "block", "errored":
+		case "pass", "risk", "block", "errored", "risk-clear", "block-clear":
 			if len(fields) != 3 {
 				return nil, fmt.Errorf("%s event needs 3 fields: %q", event.Kind, line)
 			}
