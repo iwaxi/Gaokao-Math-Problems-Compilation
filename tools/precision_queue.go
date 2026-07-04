@@ -815,13 +815,13 @@ func buildPrecisionManifestRows(workRows []precisionQueueCandidate, freshRows []
 		addPath(row.path)
 		activeByPath[row.path] = row.id
 	}
-	for path := range passed {
+	for _, path := range sortedPrecisionMapKeys(passed) {
 		addPath(path)
 	}
-	for path := range blocked {
+	for _, path := range sortedPrecisionMapKeys(blocked) {
 		addPath(path)
 	}
-	for path := range risks {
+	for _, path := range sortedPrecisionMapKeys(risks) {
 		addPath(path)
 	}
 
@@ -863,6 +863,15 @@ func buildPrecisionManifestRows(workRows []precisionQueueCandidate, freshRows []
 		})
 	}
 	return rows
+}
+
+func sortedPrecisionMapKeys(values map[string]string) []string {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 func writePrecisionManifest(path string, rows []precisionManifestRow) error {

@@ -212,6 +212,43 @@ func TestBuildPrecisionQueuePlanBuildsManifest(t *testing.T) {
 	}
 }
 
+func TestBuildPrecisionQueuePlanSortsManifestOnlyPassedRows(t *testing.T) {
+	dir := t.TempDir()
+	worklist := filepath.Join(dir, "worklist.tsv")
+	active := filepath.Join(dir, "active.tsv")
+	passed := filepath.Join(dir, "passed.tsv")
+	fresh := filepath.Join(dir, "fresh.tsv")
+	blocked := filepath.Join(dir, "blocked.tsv")
+
+	writeTestFile(t, worklist, "year\torder\tcontent_path\tsource_pdf\ttitle\tscan_hits\tpriority\tstatus\tstage1\tstage2\tnext_action\n")
+	writeTestFile(t, active, "")
+	writeTestFile(t, passed, "content/2024/z.tex\tuser_marked_complete\n"+
+		"content/2020/a.tex\tuser_marked_complete\n"+
+		"content/2022/m.tex\tuser_marked_complete\n")
+	writeTestFile(t, fresh, "")
+	writeTestFile(t, blocked, "")
+
+	plan, err := buildPrecisionQueuePlan(precisionQueueOptions{
+		WorklistPath: worklist,
+		ActivePath:   active,
+		PassedPath:   passed,
+		FreshPath:    fresh,
+		BlockedPath:  blocked,
+		MaxActive:    32,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := []string{}
+	for _, row := range plan.Manifest {
+		got = append(got, row.ContentPath)
+	}
+	want := []string{"content/2020/a.tex", "content/2022/m.tex", "content/2024/z.tex"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("manifest paths = %#v, want %#v", got, want)
+	}
+}
+
 func TestBuildPrecisionQueuePlanTreatsRiskAsUnprocessedEvenWhenPassed(t *testing.T) {
 	dir := t.TempDir()
 	worklist := filepath.Join(dir, "worklist.tsv")
