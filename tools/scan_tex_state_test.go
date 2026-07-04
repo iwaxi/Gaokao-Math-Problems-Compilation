@@ -391,6 +391,85 @@ func TestScanFileSkipsExamDisplayMathBodies(t *testing.T) {
 	}
 }
 
+func TestScanFileReportsFigureBeforeProblemText(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sample.tex")
+	input := "\\begin{problem}\n" +
+		"\\bitmapfigure[max width=0.6\\linewidth]{img/2012/zhejiang_liberal/q20_fig1.png}\n\n" +
+		"如图，在四棱柱 \\(ABCD-A_1B_1C_1D_1\\) 中，求证.\n" +
+		"\\end{problem}\n\n" +
+		"\\begin{problem}\n" +
+		"如图，在四棱柱 \\(ABCD-A_1B_1C_1D_1\\) 中，求证.\n\n" +
+		"\\bitmapfigure[max width=0.6\\linewidth]{img/ok.png}\n" +
+		"\\end{problem}\n"
+	if err := os.WriteFile(path, []byte(input), 0644); err != nil {
+		t.Fatal(err)
+	}
+	var hits []hit
+	if err := scanFile(path, &hits); err != nil {
+		t.Fatal(err)
+	}
+	var figureHits []hit
+	for _, h := range hits {
+		if h.category == "figure_before_problem_text" {
+			figureHits = append(figureHits, h)
+		}
+	}
+	if len(figureHits) != 1 {
+		t.Fatalf("figure_before_problem_text hits = %#v, want exactly one", figureHits)
+	}
+	if figureHits[0].line != 2 {
+		t.Fatalf("figure hit line = %d, want 2", figureHits[0].line)
+	}
+}
+
+func TestScanFileReportsConditionFigureBeforeSubquestions(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sample.tex")
+	input := "\\begin{problem}\n" +
+		"如图，在四棱柱 \\(ABCD-A_1B_1C_1D_1\\) 中，求证.\n\n" +
+		"\\bitmapfigure[max width=0.6\\linewidth]{img/bad.png}\n\n" +
+		"\\begin{enumerate}[label={（\\arabic*）}]\n" +
+		"\\item 证明结论；\n" +
+		"\\item 求角度.\n" +
+		"\\end{enumerate}\n" +
+		"\\end{problem}\n\n" +
+		"\\begin{problem}\n" +
+		"如图，在四棱柱 \\(ABCD-A_1B_1C_1D_1\\) 中，求证.\n\n" +
+		"\\begin{enumerate}[label={（\\arabic*）}]\n" +
+		"\\item 证明结论；\n" +
+		"\\item 求角度.\n" +
+		"\\end{enumerate}\n\n" +
+		"\\bitmapfigure[max width=0.6\\linewidth]{img/ok.png}\n" +
+		"\\end{problem}\n\n" +
+		"\\begin{problem}\n" +
+		"如图，函数图象满足条件，则正确的是\n\n" +
+		"\\bitmapfigure[max width=0.6\\linewidth]{img/choice-stem.png}\n\n" +
+		"\\choices\n" +
+		"\\choiceentry{A}{正确}\n" +
+		"\\choiceentry{B}{错误}\n" +
+		"\\end{problem}\n"
+	if err := os.WriteFile(path, []byte(input), 0644); err != nil {
+		t.Fatal(err)
+	}
+	var hits []hit
+	if err := scanFile(path, &hits); err != nil {
+		t.Fatal(err)
+	}
+	var figureHits []hit
+	for _, h := range hits {
+		if h.category == "condition_figure_before_subquestions" {
+			figureHits = append(figureHits, h)
+		}
+	}
+	if len(figureHits) != 1 {
+		t.Fatalf("condition_figure_before_subquestions hits = %#v, want exactly one", figureHits)
+	}
+	if figureHits[0].line != 4 {
+		t.Fatalf("condition figure hit line = %d, want 4", figureHits[0].line)
+	}
+}
+
 func TestEnvironmentStructuralSplits(t *testing.T) {
 	_, zone := splitStemLine(`\begin{answer}`)
 	if zone == nil || *zone != zoneAnswer {

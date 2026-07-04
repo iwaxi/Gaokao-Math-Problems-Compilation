@@ -212,6 +212,56 @@ func TestBuildPrecisionQueuePlanBuildsManifest(t *testing.T) {
 	}
 }
 
+func TestBuildPrecisionQueuePlanTreatsRiskAsUnprocessedEvenWhenPassed(t *testing.T) {
+	dir := t.TempDir()
+	worklist := filepath.Join(dir, "worklist.tsv")
+	active := filepath.Join(dir, "active.tsv")
+	passed := filepath.Join(dir, "passed.tsv")
+	fresh := filepath.Join(dir, "fresh.tsv")
+	blocked := filepath.Join(dir, "blocked.tsv")
+	risks := filepath.Join(dir, "risks.tsv")
+
+	writeTestFile(t, worklist, "year\torder\tcontent_path\tsource_pdf\ttitle\tscan_hits\tpriority\tstatus\tstage1\tstage2\tnext_action\n"+
+		"2016\t00\tcontent/2016/risky.tex\tsource/2016.pdf\trisky\t1\t1\tneeds_precision\tp\tp\tp\n"+
+		"2017\t00\tcontent/2017/clean.tex\tsource/2017.pdf\tclean\t0\t0\tready\tp\tp\tp\n")
+	writeTestFile(t, active, "agent-1\tcontent/2016/active_risky.tex\n")
+	writeTestFile(t, passed, "content/2016/risky.tex\tbulk_marked_2016_plus_done\ncontent/2017/clean.tex\tfresh_agent_final_pass\n")
+	writeTestFile(t, fresh, "")
+	writeTestFile(t, blocked, "")
+	writeTestFile(t, risks, "content/2016/risky.tex\tcondition_figure_before_subquestions\ncontent/2016/active_risky.tex\tcondition_figure_before_subquestions\n")
+
+	plan, err := buildPrecisionQueuePlan(precisionQueueOptions{
+		WorklistPath: worklist,
+		ActivePath:   active,
+		PassedPath:   passed,
+		FreshPath:    fresh,
+		BlockedPath:  blocked,
+		RiskPath:     risks,
+		MaxActive:    32,
+		Limit:        4,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(plan.Candidates) == 0 || plan.Candidates[0].ContentPath != "content/2016/risky.tex" {
+		t.Fatalf("candidates = %#v, want risky file queued", plan.Candidates)
+	}
+	got := map[string]precisionManifestRow{}
+	for _, row := range plan.Manifest {
+		got[row.ContentPath] = row
+	}
+	if got["content/2016/risky.tex"].Status != "unprocessed" || got["content/2016/risky.tex"].Reason != "condition_figure_before_subquestions" {
+		t.Fatalf("risky manifest row = %#v", got["content/2016/risky.tex"])
+	}
+	if got["content/2017/clean.tex"].Status != "completed" {
+		t.Fatalf("clean manifest row = %#v", got["content/2017/clean.tex"])
+	}
+	if got["content/2016/active_risky.tex"].Status != "processing" || got["content/2016/active_risky.tex"].AgentID != "agent-1" {
+		t.Fatalf("active risky manifest row = %#v", got["content/2016/active_risky.tex"])
+	}
+}
+
 func writeTestFile(t *testing.T, path string, content string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(content), 0644); err != nil {

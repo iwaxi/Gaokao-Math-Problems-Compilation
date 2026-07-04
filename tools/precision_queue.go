@@ -17,6 +17,7 @@ type precisionQueueOptions struct {
 	PassedPath   string
 	FreshPath    string
 	BlockedPath  string
+	RiskPath     string
 	ManifestPath string
 	MaxActive    int
 	Limit        int
@@ -82,6 +83,7 @@ func main() {
 		PassedPath:   *passedPath,
 		FreshPath:    *freshPath,
 		BlockedPath:  *blockedPath,
+		RiskPath:     *riskPath,
 		ManifestPath: *manifestPath,
 		MaxActive:    *maxActive,
 		Limit:        *limit,
@@ -127,6 +129,13 @@ func buildPrecisionQueuePlan(opts precisionQueueOptions) (precisionQueuePlan, er
 	blocked, err := readPrecisionPathReasonMap(opts.BlockedPath)
 	if err != nil {
 		return precisionQueuePlan{}, err
+	}
+	risks, err := readPrecisionPathReasonMap(opts.RiskPath)
+	if err != nil {
+		return precisionQueuePlan{}, err
+	}
+	for path := range risks {
+		delete(passed, path)
 	}
 	freshRows, err := readFreshPrecisionRows(opts.FreshPath)
 	if err != nil {
@@ -238,7 +247,7 @@ func buildPrecisionQueuePlan(opts precisionQueueOptions) (precisionQueuePlan, er
 		ActiveCount: len(activeRows),
 		FreeSlots:   freeSlots,
 		Candidates:  candidates,
-		Manifest:    buildPrecisionManifestRows(workRows, freshRows, activeRows, passed, blocked),
+		Manifest:    buildPrecisionManifestRows(workRows, freshRows, activeRows, passed, blocked, risks),
 		Errors:      errors,
 		Warnings:    warnings,
 	}, nil
@@ -445,6 +454,7 @@ type precisionQueueEvent struct {
 	Path      string
 	SourcePDF string
 	Reason    string
+	FilePath  string
 }
 
 func applyPrecisionQueueEvents(opts precisionQueueEventOptions) error {
@@ -513,6 +523,14 @@ func applyPrecisionQueueEvents(opts precisionQueueEventOptions) error {
 			passedLines = removePrecisionLinesByPath(passedLines, event.Path)
 			blockedLines = removePrecisionLinesByPath(blockedLines, event.Path)
 			fresh = upsertFreshPrecisionPath(fresh, precisionQueueCandidate{ContentPath: event.Path, SourcePDF: event.SourcePDF, Reason: event.Reason})
+		case "fresh-file":
+			paths, err := readPrecisionEventPathFile(event.FilePath)
+			if err != nil {
+				return err
+			}
+			for _, path := range paths {
+				fresh = removeFreshPrecisionPathByReason(fresh, path, event.Reason)
+			}
 		case "fresh-remove":
 			fresh = removeFreshPrecisionPath(fresh, event.Path)
 		case "pass":
@@ -523,11 +541,13 @@ func applyPrecisionQueueEvents(opts precisionQueueEventOptions) error {
 			riskLines = removePrecisionLinesByPath(riskLines, event.Path)
 		case "risk":
 			riskLines = appendUniquePrecisionLine(riskLines, event.Path+"\t"+event.Reason)
-		case "block":
+		case "block", "errored":
 			active = closePrecisionPath(active, event.Path)
-			blockedLines = appendUniquePrecisionLine(blockedLines, event.Path+"\t"+event.Reason)
 			passedLines = removePrecisionLinesByPath(passedLines, event.Path)
 			fresh = removeFreshPrecisionPath(fresh, event.Path)
+			if event.Kind == "block" {
+				blockedLines = appendUniquePrecisionLine(blockedLines, event.Path+"\t"+event.Reason)
+			}
 		default:
 			return fmt.Errorf("unknown precision queue event kind: %s", event.Kind)
 		}
@@ -572,10 +592,14 @@ func readPrecisionQueueEvents(path string) ([]precisionQueueEvent, error) {
 		}
 		switch event.Kind {
 		case "close":
-			if len(fields) != 2 {
-				return nil, fmt.Errorf("close event needs 2 fields: %q", line)
+			if len(fields) == 2 {
+				event.AgentID = fields[1]
+			} else if len(fields) == 3 {
+				event.Path = fields[1]
+				event.AgentID = fields[2]
+			} else {
+				return nil, fmt.Errorf("close event needs 2 or 3 fields: %q", line)
 			}
-			event.AgentID = fields[1]
 		case "activate":
 			if len(fields) != 3 {
 				return nil, fmt.Errorf("activate event needs 3 fields: %q", line)
@@ -593,12 +617,18 @@ func readPrecisionQueueEvents(path string) ([]precisionQueueEvent, error) {
 				event.SourcePDF = fields[2]
 				event.Reason = fields[3]
 			}
+		case "fresh-file":
+			if len(fields) != 3 {
+				return nil, fmt.Errorf("fresh-file event needs 3 fields: %q", line)
+			}
+			event.FilePath = fields[1]
+			event.Reason = fields[2]
 		case "fresh-remove":
 			if len(fields) != 2 {
 				return nil, fmt.Errorf("fresh-remove event needs 2 fields: %q", line)
 			}
 			event.Path = fields[1]
-		case "pass", "risk", "block":
+		case "pass", "risk", "block", "errored":
 			if len(fields) != 3 {
 				return nil, fmt.Errorf("%s event needs 3 fields: %q", event.Kind, line)
 			}
@@ -610,6 +640,29 @@ func readPrecisionQueueEvents(path string) ([]precisionQueueEvent, error) {
 		events = append(events, event)
 	}
 	return events, nil
+}
+
+func readPrecisionEventPathFile(path string) ([]string, error) {
+	lines, err := readPrecisionLines(path)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	paths := []string{}
+	for _, line := range lines {
+		fields := strings.Split(line, "\t")
+		if len(fields) == 0 {
+			continue
+		}
+		contentPath := fields[0]
+		if !strings.HasPrefix(contentPath, "content/") || seen[contentPath] {
+			continue
+		}
+		seen[contentPath] = true
+		paths = append(paths, contentPath)
+	}
+	sort.Strings(paths)
+	return paths, nil
 }
 
 func precisionPathExists(path string) (bool, error) {
@@ -655,6 +708,16 @@ func removeFreshPrecisionPath(rows []precisionQueueCandidate, path string) []pre
 	return out
 }
 
+func removeFreshPrecisionPathByReason(rows []precisionQueueCandidate, path string, reason string) []precisionQueueCandidate {
+	out := rows[:0]
+	for _, row := range rows {
+		if row.ContentPath != path || row.Reason != reason {
+			out = append(out, row)
+		}
+	}
+	return out
+}
+
 func upsertFreshPrecisionPath(rows []precisionQueueCandidate, candidate precisionQueueCandidate) []precisionQueueCandidate {
 	for i, row := range rows {
 		if row.ContentPath == candidate.ContentPath {
@@ -672,6 +735,16 @@ func appendUniquePrecisionLine(lines []string, line string) []string {
 		}
 	}
 	return append(lines, line)
+}
+
+func precisionLinesContainPath(lines []string, path string) bool {
+	for _, line := range lines {
+		fields := strings.Split(line, "\t")
+		if len(fields) > 0 && fields[0] == path {
+			return true
+		}
+	}
+	return false
 }
 
 func removePrecisionLinesByPath(lines []string, path string) []string {
@@ -714,7 +787,7 @@ func writeFreshPrecisionRows(path string, rows []precisionQueueCandidate) error 
 	return writePrecisionLines(path, lines)
 }
 
-func buildPrecisionManifestRows(workRows []precisionQueueCandidate, freshRows []precisionQueueCandidate, activeRows []activePrecisionRow, passed map[string]string, blocked map[string]string) []precisionManifestRow {
+func buildPrecisionManifestRows(workRows []precisionQueueCandidate, freshRows []precisionQueueCandidate, activeRows []activePrecisionRow, passed map[string]string, blocked map[string]string, risks map[string]string) []precisionManifestRow {
 	sourceByPath := map[string]string{}
 	order := []string{}
 	addPath := func(path string) {
@@ -748,6 +821,9 @@ func buildPrecisionManifestRows(workRows []precisionQueueCandidate, freshRows []
 	for path := range blocked {
 		addPath(path)
 	}
+	for path := range risks {
+		addPath(path)
+	}
 
 	rows := make([]precisionManifestRow, 0, len(order))
 	for _, path := range order {
@@ -765,13 +841,18 @@ func buildPrecisionManifestRows(workRows []precisionQueueCandidate, freshRows []
 			status = "completed"
 			reason = passReason
 		}
-		if id, ok := activeByPath[path]; ok {
-			status = "processing"
-			agentID = id
-		}
 		if blockReason, ok := blocked[path]; ok {
 			status = "unprocessed"
 			reason = blockReason
+		}
+		if riskReason, ok := risks[path]; ok {
+			status = "unprocessed"
+			reason = riskReason
+			agentID = ""
+		}
+		if id, ok := activeByPath[path]; ok {
+			status = "processing"
+			agentID = id
 		}
 		rows = append(rows, precisionManifestRow{
 			ContentPath: path,
@@ -792,11 +873,11 @@ func writePrecisionManifest(path string, rows []precisionManifestRow) error {
 		}
 		lines = append(lines, strings.Join([]string{
 			row.ContentPath,
-				row.SourcePDF,
-				row.Status,
-				row.Reason,
-				precisionManifestField(row.AgentID),
-			}, "\t"))
+			row.SourcePDF,
+			row.Status,
+			row.Reason,
+			precisionManifestField(row.AgentID),
+		}, "\t"))
 	}
 	return writePrecisionLines(path, lines)
 }

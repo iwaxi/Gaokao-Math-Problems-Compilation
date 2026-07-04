@@ -82,12 +82,15 @@
 \end{problem}
 
 \begin{problem}
-函数 \(f(x)\) 是定义在 \([0,1]\) 上的增函数，满足 \(f(x)=2f\!\left(\dfrac{x}{2}\right)\) 且 \(f(1)=1\)，在每个区间 \(\left[\dfrac{1}{2^i},\dfrac{1}{2^{i-1}}\right]\) \((i=1,2,\cdots)\) 上，\(y=f(x)\) 的图象都是斜率为同一常数 \(k\) 的直线的一部分。下列四个判断：
+函数 \(f(x)=\begin{cases}
+x, & x\in P,\\
+-x, & x\in M,
+\end{cases}\) 其中 \(P,M\) 为实数集 \(\R\) 的两个非空子集，又规定 \(f(P)=\{y\mid y=f(x),\,x\in P\}\), \(f(M)=\{y\mid y=f(x),\,x\in M\}\)，给出下列四个判断：
 
 \begin{circlelist}
 \item 若 \(P\cap M\neq\varnothing\)，则 \(f(P)\cap f(M)\neq\varnothing\)；
 \item 若 \(P\cup M=\R\)，则 \(f(P)\cup f(M)=\R\)；
-\item 若 \(P\cap M=\R\)，则 \(f(P)\cup f(M)=\R\)；
+\item 若 \(P\cup M=\R\)，则 \(f(P)\cup f(M)=\R\)；
 \item 若 \(P\cup M\neq\R\)，则 \(f(P)\cup f(M)\neq\R\)。
 \end{circlelist}
 
@@ -106,7 +109,7 @@
 \end{problem}
 
 \begin{problem}
-方程 \(\lg(4^x+2)=\lg(2^x)+\lg 3\) 的解是 \fillinblank{}.
+方程 \(\lg(4^x+2)=\lg 2^x+\lg 3\) 的解是 \fillinblank{}.
 \end{problem}
 
 \begin{problem}
@@ -136,47 +139,53 @@ y&=-1+\sin\theta
 \begin{problem}
 如图，在正三棱柱 \(ABC-A_1B_1C_1\) 中，\(AB=3\)，\(AA_1=4\)，\(M\) 为 \(AA_1\) 的中点，\(P\) 是 \(BC\) 上一点，且由 \(P\) 沿棱柱侧面经过棱 \(CC_1\) 到 \(M\) 的最短路线长为 \(\sqrt{29}\)，设这条最短路线与 \(CC_1\) 的交点为 \(N\)，求：
 
-\bitmapfigure[page=1,pagebox=mediabox,viewport=860 180 1160 400,clip,max width=0.38\linewidth]{source/普通高考/2004/2004北京理(旧课程).pdf}
-
 \begin{enumerate}
 \item 该三棱柱的侧面展开图的对角线长；
 \item \(PC\) 和 \(NC\) 的长；
 \item 平面 \(NMP\) 与平面 \(ABC\) 所成二面角（锐角）的大小.（用反三角函数表示）
 \end{enumerate}
+
+\bitmapfigure[page=1,pagebox=mediabox,viewport=860 180 1160 400,clip,max width=0.38\linewidth]{source/普通高考/2004/2004北京理(旧课程).pdf}
+
 \end{problem}
 
 \begin{problem}
 已知点 \(A(2,8)\)，\(B(x_1,y_1)\)，\(C(x_2,y_2)\) 在抛物线 \(y^2=2px\) 上，\(\triangle ABC\) 的重心与此抛物线的焦点 \(F\) 重合（如图）.
-
-\bitmapfigure[page=1,pagebox=mediabox,viewport=850 520 1150 780,clip,max width=0.40\linewidth]{source/普通高考/2004/2004北京理(旧课程).pdf}
 
 \begin{enumerate}
 \item 写出该抛物线的方程和焦点 \(F\) 的坐标；
 \item 求线段 \(BC\) 中点 \(M\) 的坐标；
 \item 求 \(BC\) 所在直线的方程。
 \end{enumerate}
+
+\bitmapfigure[page=1,pagebox=mediabox,viewport=850 520 1150 780,clip,max width=0.40\linewidth]{source/普通高考/2004/2004北京理(旧课程).pdf}
+
 \end{problem}
 
 \begin{problem}
-某厂生产某种零件，每个零件的成本为 \(40\) 元，出厂单价定为 \(60\) 元，该厂为鼓励销售商订购，决定当一次订购量超过 \(100\) 个时，每多订购一个，订购的全部零件的出厂单价就降低 \(0.02\) 元，但实际出厂单价不能低于 \(51\) 元.
+函数 \(f(x)\) 是定义在 \([0,1]\) 上的增函数，满足 \(f(x)=2f\!\left(\dfrac{x}{2}\right)\) 且 \(f(1)=1\)，在每个区间 \(\left[\dfrac{1}{2^i},\dfrac{1}{2^{i-1}}\right]\) \((i=1,2,\cdots)\) 上，\(y=f(x)\) 的图象都是斜率为同一常数 \(k\) 的直线的一部分.
 
 \begin{enumerate}
-\item 当一次订购量为多少个时，零件的实际出厂单价恰降为 \(51\) 元；
-\item 设一次订购量为 \(x\) 个，零件的实际出厂价为 \(P\) 元，写出函数 \(P=f(x)\) 的表达式；
-\item 当销售商一次订购 \(500\) 个零件时，该厂获得的利润是多少元；如果订购 \(1000\) 个，利润又是多少元.（工厂售出一个零件的利润 = 实际出厂单价 - 成本）
+\item 求 \(f(0)\) 及 \(f\!\left(\dfrac{1}{2}\right),f\!\left(\dfrac{1}{4}\right)\) 的值，并归纳出 \(f\!\left(\dfrac{1}{2^i}\right)\) \((i=1,2,\cdots)\) 的表达式；
+\item 设直线 \(x=\dfrac{1}{2^i}\)，\(x=\dfrac{1}{2^{i-1}}\)，\(x\) 轴及 \(y=f(x)\) 的图象围成的矩形的面积为 \(a_i\) \((i=1,2,\cdots)\)，记 \(S(k)=\lim_{n\to\infty}(a_1+a_2+\cdots+a_n)\)，求 \(S(k)\) 的表达式，并写出其定义域和最小值.
 \end{enumerate}
 \end{problem}
 
 \begin{problem}
-下表给出一个“等差数阵”：
-
-\bitmapfigure[max width=0.72\linewidth,max totalheight=4.8cm]{img/2004/beijing_science/q20_fig1.png}
-
-其中每行、每列都是等差数列，\(a_{ij}\) 表示位于第 \(i\) 行第 \(j\) 列的数.
+某段城铁线路上依次有 \(A,B,C\) 三站，\(AB=15\) km，\(BC=3\) km，在列车运行时刻表上，规定列车 8 时整从 \(A\) 站发车，8 时 07 分到达 \(B\) 站并停车 1 分钟，8 时 12 分到达 \(C\) 站，在实际运行中，假设列车从 \(A\) 站正点发车，在 \(B\) 站停留 1 分钟，并在行驶时以同一速度 \(v\) km/h 匀速行驶，列车从 \(A\) 站到达某站的时间与时刻表上相应时间之差的绝对值称为列车在该站的运行误差.
 
 \begin{enumerate}
-\item 写出 \(a_{45}\) 的值；
-\item 写出 \(a_{ij}\) 的计算公式；
-\item 证明：正整数 \(N\) 在该等差数阵中的充要条件是 \(2N+1\) 可以分解成两个不是 \(1\) 的正整数之积.
+\item 分别写出列车在 \(B\)、\(C\) 两站的运行误差；
+\item 若要求列车在 \(B\)、\(C\) 两站的运行误差之和不超过 2 分钟，求 \(v\) 的取值范围.
+\end{enumerate}
+\end{problem}
+
+\begin{problem}
+给定有限个正数满足条件 \(T\)：每个数都不大于 \(50\) 且总和 \(L=1275\)。现将这些数按下列要求进行分组，每组数之和不大于 \(150\) 且分组的步骤是：首先，从这些数中选择这样一些数构成第一组，使得 \(150\) 与这组数之和的差 \(r_1\) 与所有可能的其他选择相比是最小的，\(r_1\) 称为第一组余差；然后，在去掉已选入第一组的数后，对余下的数按第一组的选择方式构成第二组，这时的余差为 \(r_2\)；如此继续构成第三组（余差为 \(r_3\)）、第四组（余差为 \(r_4\)）、\(\cdots\)，直至第 \(N\) 组（余差为 \(r_N\)）把这些数全部分完为止.
+
+\begin{enumerate}
+\item 判断 \(r_1,r_2,\cdots,r_N\) 的大小关系，并指出除第 \(N\) 组外的每组至少含有几个数；
+\item 当构成第 \(n\) \((n<N)\) 组后，指出余下的每个数与 \(r_n\) 的大小关系，并证明 \(r_{n-1}>\dfrac{150n-L}{n-1}\)；
+\item 对任何满足条件 \(T\) 的有限个正数，证明：\(N\leqslant 11\).
 \end{enumerate}
 \end{problem}

@@ -51,6 +51,12 @@ type hitJSON struct {
 	Text     string `json:"text"`
 }
 
+type problemFigureState struct {
+	sawText        bool
+	leadingFigures []hit
+	pendingFigures []hit
+}
+
 func main() {
 	root := flag.String("root", "content", "TeX content root to scan")
 	maxPerCategory := flag.Int("max", 80, "maximum hits to print per category")
@@ -136,6 +142,7 @@ func scanFile(path string, hits *[]hit) error {
 	latinMode := mathNone
 	textMode := mathNone
 	customDisplayDepth := 0
+	problemFigures := problemFigureState{}
 	for i, line := range lines {
 		lineNo := i + 1
 		trimmed := strings.TrimSpace(line)
@@ -145,6 +152,7 @@ func scanFile(path string, hits *[]hit) error {
 			current = zoneOther
 			latinMode = mathNone
 			textMode = mathNone
+			problemFigures = problemFigureState{}
 		}
 
 		if containsOldTrigSymbol(line) {
@@ -185,14 +193,17 @@ func scanFile(path string, hits *[]hit) error {
 		if pos := strings.Index(line, `\begin{problem}`); pos >= 0 {
 			current = zoneStem
 			inspect = line[pos+len(`\begin{problem}`):]
+			problemFigures = problemFigureState{}
 		}
 		if pos := strings.Index(line, `\problem`); pos >= 0 {
 			current = zoneStem
 			inspect = line[pos+len(`\problem`):]
+			problemFigures = problemFigureState{}
 		}
 
 		if current == zoneStem {
 			stemPart, nextZone := splitStemLine(inspect)
+			checkProblemFigurePlacement(path, lineNo, stemPart, hits, &problemFigures)
 			scanStem(path, lineNo, stemPart, line, hits, &latinMode, &textMode)
 			if nextZone != nil {
 				if *nextZone != zoneStem && *nextZone != zoneSolution {
@@ -200,6 +211,9 @@ func scanFile(path string, hits *[]hit) error {
 					textMode = mathNone
 				}
 				current = *nextZone
+				if current == zoneOther {
+					problemFigures = problemFigureState{}
+				}
 			}
 			continue
 		}
@@ -221,27 +235,110 @@ func scanFile(path string, hits *[]hit) error {
 			current = zoneAnswer
 			latinMode = mathNone
 			textMode = mathNone
+			problemFigures = problemFigureState{}
 			scanAnswer(path, lineNo, line, hits)
 		}
 		if strings.Contains(line, `\begin{answer}`) {
 			current = zoneAnswer
 			latinMode = mathNone
 			textMode = mathNone
+			problemFigures = problemFigureState{}
 			scanAnswer(path, lineNo, line, hits)
 		}
 		if strings.Contains(line, `\solution{`) {
 			current = zoneSolution
 			textMode = mathNone
+			problemFigures = problemFigureState{}
 		}
 		if strings.Contains(line, `\begin{solution}`) {
 			current = zoneSolution
 			textMode = mathNone
+			problemFigures = problemFigureState{}
 		}
 		if current == zoneSolution {
 			scanSolution(path, lineNo, line, hits, &latinMode, &textMode)
 		}
 	}
 	return nil
+}
+
+func checkProblemFigurePlacement(path string, lineNo int, stemPart string, hits *[]hit, state *problemFigureState) {
+	trimmed := strings.TrimSpace(stripLineComment(stemPart))
+	if trimmed == "" {
+		return
+	}
+	if startsWithFigureCommand(trimmed) {
+		if !state.sawText {
+			state.leadingFigures = append(state.leadingFigures, hit{
+				category: "figure_before_problem_text",
+				zone:     "problem",
+				path:     path,
+				line:     lineNo,
+				text:     trimmed,
+			})
+		}
+		state.pendingFigures = append(state.pendingFigures, hit{
+			category: "condition_figure_before_subquestions",
+			zone:     "problem",
+			path:     path,
+			line:     lineNo,
+			text:     trimmed,
+		})
+		return
+	}
+	if strings.Contains(trimmed, `\begin{enumerate}`) && len(state.pendingFigures) > 0 {
+		for _, pending := range state.pendingFigures {
+			*hits = append(*hits, pending)
+		}
+		state.pendingFigures = nil
+	}
+	if !isStructuralOnlyStemLine(trimmed) {
+		if !state.sawText && len(state.leadingFigures) > 0 {
+			for _, pending := range state.leadingFigures {
+				*hits = append(*hits, pending)
+			}
+			state.leadingFigures = nil
+		}
+		state.sawText = true
+	}
+}
+
+func startsWithFigureCommand(line string) bool {
+	for _, prefix := range []string{
+		`\bitmapfigure`,
+		`\includegraphics`,
+		`\begin{center}\bitmapfigure`,
+		`\begin{center}\includegraphics`,
+		`\begin{figure}`,
+	} {
+		if strings.HasPrefix(line, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func isStructuralOnlyStemLine(line string) bool {
+	switch {
+	case strings.HasPrefix(line, `\begin{enumerate}`),
+		strings.HasPrefix(line, `\end{enumerate}`),
+		strings.HasPrefix(line, `\begin{circlelist}`),
+		strings.HasPrefix(line, `\end{circlelist}`):
+		return true
+	case strings.HasPrefix(line, `\item`):
+		return strings.TrimSpace(strings.TrimPrefix(line, `\item`)) == ""
+	default:
+		return false
+	}
+}
+
+func stripLineComment(line string) string {
+	for i, r := range line {
+		if r == '%' && !isEscaped(line, i) {
+			return line[:i]
+		}
+	}
+	return line
 }
 
 var examDisplayCommands = []string{
@@ -2007,6 +2104,7 @@ func hitZone(category string) string {
 		strings.Contains(category, "latin") ||
 		strings.Contains(category, "lim") ||
 		strings.Contains(category, "condition") ||
+		strings.Contains(category, "figure_before_problem_text") ||
 		strings.Contains(category, "old_trig") ||
 		strings.Contains(category, "text_halfwidth"):
 		return "problem"

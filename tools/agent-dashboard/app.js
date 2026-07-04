@@ -261,17 +261,24 @@ function buildProgress(manifestRows) {
     processing: 0,
     unprocessed: 0,
   };
+  const isActionable = (row) => {
+    return !/^source_pdf_mismatch|^title_filename_source_mismatch|^duplicate_/.test(row.reason);
+  };
   manifestRows.forEach((row) => {
+    if (!isActionable(row)) {
+      return;
+    }
     if (Object.prototype.hasOwnProperty.call(counts, row.status)) {
       counts[row.status] += 1;
     }
   });
+  const total = counts.completed + counts.processing + counts.unprocessed;
   return {
     processed: counts.completed,
     processing: counts.processing,
     pending: counts.unprocessed,
-    total: manifestRows.length,
-    catalog: manifestRows.length,
+    total,
+    catalog: total,
   };
 }
 
