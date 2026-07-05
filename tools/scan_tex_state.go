@@ -158,6 +158,9 @@ func scanFile(path string, hits *[]hit) error {
 		if containsOldTrigSymbol(line) {
 			addHit(hits, "old_trig_symbol", path, lineNo, trimmed)
 		}
+		if isOldProblemCommandLine(trimmed) {
+			addHit(hits, "old_problem_command", path, lineNo, trimmed)
+		}
 		if strings.HasPrefix(trimmed, `\section{`) && strings.HasPrefix(path, "content/root/") {
 			if name, ok := sectionName(trimmed); ok && !allowedSection(name) {
 				addHit(hits, "nonstandard_root_section", path, lineNo, trimmed)
@@ -445,21 +448,30 @@ func splitStructuralLine(line string) (string, *zone) {
 }
 
 func scanStem(path string, lineNo int, stem string, fullLine string, hits *[]hit, mode *mathMode, textMode *mathMode) {
+	if *mode != mathNone || *textMode != mathNone {
+		advanceMathMode(stem, mode)
+		advanceMathMode(stem, textMode)
+		return
+	}
+	layoutLine := isLayoutCommandLine(stem)
 	if containsDisplayMath(stem) {
 		addHit(hits, "stem_display_math", path, lineNo, fullLine)
 	}
 	plain := stripInlineMath(stem)
-	if containsTextCommaOutsideMath(stem, textMode) {
+	if !layoutLine && containsTextCommaOutsideMath(stem, textMode) {
 		addHit(hits, "text_halfwidth_comma", path, lineNo, fullLine)
 	}
-	if containsTextHalfwidthPunctOutsideMath(stem, textMode) {
+	if !layoutLine && containsTextHalfwidthPunctOutsideMath(stem, textMode) {
 		addHit(hits, "text_halfwidth_punct", path, lineNo, fullLine)
 	}
 	if containsQuadrantFillLayout(stem) {
 		addHit(hits, "quadrant_fill_layout", path, lineNo, fullLine)
 	}
-	if containsBareNegativeNumberOutsideMath(stem, textMode) {
+	if !layoutLine && containsBareNegativeNumberOutsideMath(stem, textMode) {
 		addHit(hits, "bare_negative_number", path, lineNo, fullLine)
+	}
+	if *mode != mathNone || *textMode != mathNone {
+		return
 	}
 	if containsBadSubnumDun(plain) {
 		addHit(hits, "bad_subnum_dun", path, lineNo, fullLine)
@@ -488,7 +500,7 @@ func scanStem(path string, lineNo int, stem string, fullLine string, hits *[]hit
 	if containsUnitFillBlankLayout(stem) {
 		addHit(hits, "unit_fillblank_layout", path, lineNo, fullLine)
 	}
-	if !isLayoutCommandLine(stem) && containsBareUnitText(plain) {
+	if !layoutLine && containsBareUnitText(plain) {
 		addHit(hits, "bare_unit_text", path, lineNo, fullLine)
 	}
 
@@ -507,7 +519,12 @@ func scanStem(path string, lineNo int, stem string, fullLine string, hits *[]hit
 	if containsThenVarEq(plain) {
 		addHit(hits, "naked_then_var_eq", path, lineNo, fullLine)
 	}
-	scanNakedLatinMath(path, lineNo, stem, fullLine, hits, mode)
+	if layoutLine {
+		advanceMathMode(stem, mode)
+		advanceMathMode(stem, textMode)
+	} else {
+		scanNakedLatinMath(path, lineNo, stem, fullLine, hits, mode)
+	}
 }
 
 func scanAnswer(path string, lineNo int, line string, hits *[]hit) {
@@ -521,33 +538,50 @@ func scanAnswer(path string, lineNo int, line string, hits *[]hit) {
 }
 
 func scanChoice(path string, lineNo int, line string, hits *[]hit, textMode *mathMode) {
-	if containsTextCommaOutsideMath(line, textMode) {
+	if *textMode != mathNone {
+		advanceMathMode(line, textMode)
+		return
+	}
+	layoutLine := isLayoutCommandLine(line)
+	if !layoutLine && containsTextCommaOutsideMath(line, textMode) {
 		addHit(hits, "text_halfwidth_comma_choice", path, lineNo, line)
 	}
-	if containsTextHalfwidthPunctOutsideMath(line, textMode) {
+	if !layoutLine && containsTextHalfwidthPunctOutsideMath(line, textMode) {
 		addHit(hits, "text_halfwidth_punct_choice", path, lineNo, line)
 	}
-	if containsBareNegativeNumberOutsideMath(line, textMode) {
+	if !layoutLine && containsBareNegativeNumberOutsideMath(line, textMode) {
 		addHit(hits, "bare_negative_number_choice", path, lineNo, line)
+	}
+	if layoutLine {
+		advanceMathMode(line, textMode)
 	}
 }
 
 func scanSolution(path string, lineNo int, line string, hits *[]hit, mode *mathMode, textMode *mathMode) {
+	if *mode != mathNone || *textMode != mathNone {
+		advanceMathMode(line, mode)
+		advanceMathMode(line, textMode)
+		return
+	}
 	if containsSolutionMarker(line) {
 		addHit(hits, "solution_marker_in_solution", path, lineNo, line)
 	}
 	plain := stripInlineMath(line)
-	if containsTextCommaOutsideMath(line, textMode) {
+	layoutLine := isLayoutCommandLine(line)
+	if !layoutLine && containsTextCommaOutsideMath(line, textMode) {
 		addHit(hits, "text_halfwidth_comma_solution", path, lineNo, line)
 	}
-	if containsTextHalfwidthPunctOutsideMath(line, textMode) {
+	if !layoutLine && containsTextHalfwidthPunctOutsideMath(line, textMode) {
 		addHit(hits, "text_halfwidth_punct_solution", path, lineNo, line)
 	}
 	if containsQuadrantFillLayout(line) {
 		addHit(hits, "quadrant_fill_layout_solution", path, lineNo, line)
 	}
-	if containsBareNegativeNumberOutsideMath(line, textMode) {
+	if !layoutLine && containsBareNegativeNumberOutsideMath(line, textMode) {
 		addHit(hits, "bare_negative_number_solution", path, lineNo, line)
+	}
+	if *mode != mathNone || *textMode != mathNone {
+		return
 	}
 	if containsBadSubnumDun(plain) {
 		addHit(hits, "bad_subnum_dun_solution", path, lineNo, line)
@@ -558,10 +592,19 @@ func scanSolution(path string, lineNo int, line string, hits *[]hit, mode *mathM
 	if containsUnitFillBlankLayout(line) {
 		addHit(hits, "unit_fillblank_layout_solution", path, lineNo, line)
 	}
-	if !isLayoutCommandLine(line) && containsBareUnitText(plain) {
+	if !layoutLine && containsBareUnitText(plain) {
 		addHit(hits, "bare_unit_text_solution", path, lineNo, line)
 	}
-	scanNakedLatinMath(path, lineNo, line, line, hits, mode)
+	if layoutLine {
+		advanceMathMode(line, mode)
+		advanceMathMode(line, textMode)
+	} else {
+		scanNakedLatinMath(path, lineNo, line, line, hits, mode)
+	}
+}
+
+func advanceMathMode(line string, mode *mathMode) {
+	scanLineOutsideMath(line, mode, func(token string, prior string, after string) {})
 }
 
 var quadrantFillScanPatterns = []*regexp.Regexp{
@@ -580,6 +623,9 @@ func containsQuadrantFillLayout(line string) bool {
 }
 
 func containsTextCommaOutsideMath(line string, mode *mathMode) bool {
+	if isLayoutCommandLine(line) {
+		return false
+	}
 	found := false
 	scanTextSegmentsOutsideMath(line, mode, func(segment string, prior string) {
 		if found {
@@ -593,6 +639,9 @@ func containsTextCommaOutsideMath(line string, mode *mathMode) bool {
 }
 
 func containsTextHalfwidthPunctOutsideMath(line string, mode *mathMode) bool {
+	if isLayoutCommandLine(line) {
+		return false
+	}
 	found := false
 	scanTextSegmentsOutsideMath(line, mode, func(segment string, prior string) {
 		if found {
@@ -690,6 +739,11 @@ func textSegmentHasHalfwidthPunct(segment string, prior string) bool {
 			continue
 		}
 		r, size := utf8.DecodeRuneInString(segment[i:])
+		if r == ':' && isASCIIDigitRune(beforeNonSpace(prior+out.String())) && startsWithASCIIDigit(segment[i+size:]) {
+			out.WriteRune(r)
+			i += size
+			continue
+		}
 		if isHalfwidthTextPunct(r) && shouldReportTextHalfwidthPunct(prior+out.String(), segment[i+size:]) {
 			return true
 		}
@@ -796,11 +850,10 @@ func shouldReportTextHalfwidthPunct(prior string, after string) bool {
 	if prev == '\\' || next == '\\' {
 		return false
 	}
-	if containsHan(lastRunes(prior, 12)) || containsHan(firstRunes(after, 12)) {
-		return true
+	if prev == 0 || next == 0 {
+		return false
 	}
-	if strings.HasSuffix(strings.TrimRightFunc(prior, unicode.IsSpace), `\)`) ||
-		strings.HasPrefix(strings.TrimLeftFunc(after, unicode.IsSpace), `\(`) {
+	if containsHan(lastRunes(prior, 12)) || containsHan(firstRunes(after, 12)) {
 		return true
 	}
 	return isCJKPunctuation(prev) || isCJKPunctuation(next)
@@ -864,10 +917,9 @@ func scanNakedLatinMath(path string, lineNo int, source string, fullLine string,
 }
 
 func containsDisplayMath(s string) bool {
-	return strings.Contains(s, `\[`) ||
-		strings.Contains(s, `\begin{align`) ||
-		strings.Contains(s, `\begin{equation`) ||
-		strings.Contains(s, `\begin{gather`)
+	return strings.Contains(s, `\[`) || containsBeginEnv(s, []string{
+		"align", "align*", "equation", "equation*", "gather", "gather*",
+	})
 }
 
 func containsExamSourceNote(s string) bool {
@@ -1140,12 +1192,121 @@ func isSingleLetterTrigArg(arg string) bool {
 
 func isLayoutCommandLine(s string) bool {
 	trimmed := strings.TrimSpace(s)
+	if looksLikeCoordinateDataLine(trimmed) {
+		return true
+	}
 	for _, prefix := range []string{`\bitmap`, `\repaint`, `\includegraphics`, `\choices`, `\choiceentry`} {
 		if strings.HasPrefix(trimmed, prefix) {
 			return true
 		}
 	}
+	for _, prefix := range []string{
+		`\begin{`, `\end{`, `\draw`, `\path`, `\node`, `\coordinate`, `\foreach`,
+		`\makebox`, `\parbox`, `\hspace`, `\vspace`, `\setlength`, `\renewcommand`,
+		`\let`, `\global`, `\centering`, `\bfseries`, `\zihao`,
+	} {
+		if strings.HasPrefix(trimmed, prefix) {
+			return true
+		}
+	}
 	return strings.Contains(trimmed, "max width") || strings.Contains(trimmed, "max totalheight") || strings.Contains(trimmed, "img/")
+}
+
+func looksLikeCoordinateDataLine(trimmed string) bool {
+	if !strings.HasPrefix(trimmed, "(") {
+		return false
+	}
+	count := 0
+	for i := 0; i < len(trimmed); {
+		for i < len(trimmed) && isASCIISpace(trimmed[i]) {
+			i++
+		}
+		if i == len(trimmed) {
+			break
+		}
+		if trimmed[i] == ';' && strings.TrimSpace(trimmed[i+1:]) == "" {
+			break
+		}
+		if trimmed[i] != '(' {
+			return false
+		}
+		i++
+		next, ok := readSignedDecimal(trimmed[i:])
+		if !ok {
+			return false
+		}
+		i += next
+		for i < len(trimmed) && isASCIISpace(trimmed[i]) {
+			i++
+		}
+		if i >= len(trimmed) || trimmed[i] != ',' {
+			return false
+		}
+		i++
+		for i < len(trimmed) && isASCIISpace(trimmed[i]) {
+			i++
+		}
+		next, ok = readSignedDecimal(trimmed[i:])
+		if !ok {
+			return false
+		}
+		i += next
+		for i < len(trimmed) && isASCIISpace(trimmed[i]) {
+			i++
+		}
+		if i >= len(trimmed) || trimmed[i] != ')' {
+			return false
+		}
+		i++
+		count++
+	}
+	return count >= 2
+}
+
+func readSignedDecimal(s string) (int, bool) {
+	i := 0
+	if i < len(s) && (s[i] == '-' || s[i] == '+') {
+		i++
+	}
+	digits := 0
+	for i < len(s) && isASCIIDigit(s[i]) {
+		i++
+		digits++
+	}
+	if i < len(s) && s[i] == '.' {
+		i++
+		for i < len(s) && isASCIIDigit(s[i]) {
+			i++
+			digits++
+		}
+	}
+	return i, digits > 0
+}
+
+func isOldProblemCommandLine(trimmed string) bool {
+	return trimmed == `\problem`
+}
+
+func containsBeginEnv(s string, names []string) bool {
+	for start := 0; ; {
+		pos := strings.Index(s[start:], `\begin{`)
+		if pos < 0 {
+			return false
+		}
+		pos += start
+		nameStart := pos + len(`\begin{`)
+		nameEnd := strings.IndexByte(s[nameStart:], '}')
+		if nameEnd < 0 {
+			return false
+		}
+		name := s[nameStart : nameStart+nameEnd]
+		for _, allowed := range names {
+			if name == allowed {
+				return true
+			}
+		}
+		start = nameStart + nameEnd + 1
+	}
 }
 
 func containsInlineSubquestionList(s string) bool {
@@ -2221,6 +2382,19 @@ func isASCIIAlpha(b byte) bool {
 
 func isASCIIDigit(b byte) bool {
 	return b >= '0' && b <= '9'
+}
+
+func isASCIISpace(b byte) bool {
+	return b == ' ' || b == '\t'
+}
+
+func isASCIIDigitRune(r rune) bool {
+	return r >= '0' && r <= '9'
+}
+
+func startsWithASCIIDigit(s string) bool {
+	s = strings.TrimLeftFunc(s, unicode.IsSpace)
+	return s != "" && s[0] >= '0' && s[0] <= '9'
 }
 
 func isASCIIWordRune(r rune) bool {

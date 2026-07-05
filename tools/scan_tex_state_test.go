@@ -186,6 +186,11 @@ func TestContainsTextCommaOutsideMath(t *testing.T) {
 	if containsTextCommaOutsideMath(`点 \(A(1,2)\) 在直线上.`, &mode) {
 		t.Fatalf("coordinate comma inside math should not be reported")
 	}
+
+	mode = mathNone
+	if containsTextCommaOutsideMath(`\begin{enumerate}[label=（\arabic*）,leftmargin=*]`, &mode) {
+		t.Fatalf("environment option comma should not be reported")
+	}
 }
 
 func TestContainsTextHalfwidthPunctOutsideMath(t *testing.T) {
@@ -204,6 +209,16 @@ func TestContainsTextHalfwidthPunctOutsideMath(t *testing.T) {
 	mode := mathNone
 	if containsTextHalfwidthPunctOutsideMath(`点 \(A(1,2)\) 满足 \(f(x)=0\).`, &mode) {
 		t.Fatalf("punctuation inside math should not be reported")
+	}
+
+	mode = mathNone
+	if containsTextHalfwidthPunctOutsideMath(`\item \(\sqrt{14\times24\times39\times91}+4\sqrt{27}\times(-\sqrt{3})\);`, &mode) {
+		t.Fatalf("math-only item terminator should not be reported as Chinese prose punctuation")
+	}
+
+	mode = mathNone
+	if containsTextHalfwidthPunctOutsideMath(`该物体在 10:00 到 14:00 的温度最高.`, &mode) {
+		t.Fatalf("time colon should not be reported")
 	}
 }
 
@@ -394,6 +409,109 @@ func TestScanFileSkipsExamDisplayMathBodies(t *testing.T) {
 	}
 }
 
+func TestScanFileSkipsStandardDisplayMathBodies(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sample.tex")
+	input := "\\begin{solution}\n" +
+		"\\begin{align*}\n" +
+		"x_1&=\\frac{-7\\pm\\sqrt{145}}{4},\\\\\n" +
+		"A'B'^2&=\\frac{m^2+n^2}{(m+n)^2}.\n" +
+		"\\end{align*}\n" +
+		"\\end{solution}\n"
+	if err := os.WriteFile(path, []byte(input), 0644); err != nil {
+		t.Fatal(err)
+	}
+	var hits []hit
+	if err := scanFile(path, &hits); err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range hits {
+		switch h.category {
+		case "bare_negative_number_solution", "bare_unit_text_solution", "naked_latin_math":
+			t.Fatalf("display math body should not produce %s hit: %#v", h.category, h)
+		}
+	}
+}
+
+func TestScanFileSkipsMultilineInlineMathAndFontCommands(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sample.tex")
+	input := "\\begin{solution}\n" +
+		"\\(p_j\\log_2 p_j+p_{2m+1-j}\\log_2 p_{2m+1-j}\n" +
+		"+p_k\\log_2 p_k\\)\n" +
+		"\\bfseries\\zihao{-4}参考题：（由考生选作，25岁以上的考生必作）\n" +
+		"\\end{solution}\n"
+	if err := os.WriteFile(path, []byte(input), 0644); err != nil {
+		t.Fatal(err)
+	}
+	var hits []hit
+	if err := scanFile(path, &hits); err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range hits {
+		switch h.category {
+		case "bare_unit_text_solution", "bare_negative_number_solution", "naked_latin_math":
+			t.Fatalf("math/font command line should not produce %s hit: %#v", h.category, h)
+		}
+	}
+}
+
+func TestScanFileSkipsLayoutCommandFalsePositives(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sample.tex")
+	input := "\\begin{problem}\n" +
+		"\\begin{enumerate}[label=（\\arabic*）,leftmargin=*]\n" +
+		"\\draw[->] (-0.15,0) -- (3.1,0) node[right] {\\(x\\)};\n" +
+		"(0,1) (0.35,1.72) (0.95,0.1) (1.55,-1.8) (2.22,-0.05) (2.82,1.05)\n" +
+		"\\begin{minipage}{9.3cm}\n" +
+		"\\end{minipage}\n" +
+		"\\end{enumerate}\n" +
+		"\\end{problem}\n"
+	if err := os.WriteFile(path, []byte(input), 0644); err != nil {
+		t.Fatal(err)
+	}
+	var hits []hit
+	if err := scanFile(path, &hits); err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range hits {
+		switch h.category {
+		case "text_halfwidth_comma", "text_halfwidth_punct", "bare_negative_number", "bare_unit_text", "naked_latin_math":
+			t.Fatalf("layout command should not produce %s hit: %#v", h.category, h)
+		}
+	}
+}
+
+func TestScanFileReportsOldProblemCommand(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sample.tex")
+	input := "\\chapter{测试卷}\n\n" +
+		"\\problem\n" +
+		"旧题目命令.\n\n" +
+		"\\begin{problem}\n" +
+		"环境写法.\n" +
+		"\\end{problem}\n"
+	if err := os.WriteFile(path, []byte(input), 0644); err != nil {
+		t.Fatal(err)
+	}
+	var hits []hit
+	if err := scanFile(path, &hits); err != nil {
+		t.Fatal(err)
+	}
+	var oldProblemHits []hit
+	for _, h := range hits {
+		if h.category == "old_problem_command" {
+			oldProblemHits = append(oldProblemHits, h)
+		}
+	}
+	if len(oldProblemHits) != 1 {
+		t.Fatalf("old_problem_command hits = %#v, want exactly one", oldProblemHits)
+	}
+	if oldProblemHits[0].line != 3 {
+		t.Fatalf("old problem hit line = %d, want 3", oldProblemHits[0].line)
+	}
+}
+
 func TestScanFileReportsFigureBeforeProblemText(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "sample.tex")
@@ -423,6 +541,18 @@ func TestScanFileReportsFigureBeforeProblemText(t *testing.T) {
 	}
 	if figureHits[0].line != 2 {
 		t.Fatalf("figure hit line = %d, want 2", figureHits[0].line)
+	}
+}
+
+func TestContainsDisplayMathDoesNotFlagInlineAligned(t *testing.T) {
+	if containsDisplayMath(`曲线 \(C:\left\{\begin{aligned}x&=1,\\y&=2\end{aligned}\right.\) 的焦点坐标是 \fillinblank{}.`) {
+		t.Fatalf("inline aligned/cases-like structures should not be reported as stem display math")
+	}
+	if !containsDisplayMath(`已知 \[x+y=1\] 求值.`) {
+		t.Fatalf("display bracket math should be reported")
+	}
+	if !containsDisplayMath(`\begin{align}x+y&=1\end{align}`) {
+		t.Fatalf("align environment should be reported")
 	}
 }
 
