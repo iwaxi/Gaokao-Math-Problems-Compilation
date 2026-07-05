@@ -560,6 +560,9 @@ func scanStem(path string, lineNo int, stem string, fullLine string, hits *[]hit
 	if containsInlineChoiceOption(stem) {
 		addHit(hits, "inline_choice_option", path, lineNo, fullLine)
 	}
+	if containsOptionalBracketLabel(stem) {
+		addHit(hits, "optional_bracket_label", path, lineNo, fullLine)
+	}
 	if containsInlineLimWithoutDisplaystyle(stem) {
 		addHit(hits, "inline_lim_without_displaystyle", path, lineNo, fullLine)
 	}
@@ -2612,6 +2615,68 @@ func isChoiceCountOrganizationLine(trimmed string) bool {
 		return true
 	}
 	return false
+}
+
+func containsOptionalBracketLabel(line string) bool {
+	return len(findOptionalBracketLabels(line)) > 0
+}
+
+type optionalBracketLabel struct {
+	start int
+	end   int
+	label string
+}
+
+func findOptionalBracketLabels(line string) []optionalBracketLabel {
+	var labels []optionalBracketLabel
+	for i := 0; i < len(line); {
+		if m, ok := readOptionalBracketLabel(line, i); ok {
+			labels = append(labels, m)
+			i = m.end
+			continue
+		}
+		_, size := utf8.DecodeRuneInString(line[i:])
+		if size <= 0 {
+			size = 1
+		}
+		i += size
+	}
+	return labels
+}
+
+func readOptionalBracketLabel(line string, start int) (optionalBracketLabel, bool) {
+	patterns := []struct {
+		prefix string
+		suffix string
+	}{
+		{`【`, `】`},
+		{`【\(`, `\)】`},
+		{`【\(\mathrm{`, `}\)】`},
+		{`\(\text{【`, `】}\)`},
+	}
+	for _, pattern := range patterns {
+		if !strings.HasPrefix(line[start:], pattern.prefix) {
+			continue
+		}
+		innerStart := start + len(pattern.prefix)
+		rest := line[innerStart:]
+		if len(rest) == 0 {
+			continue
+		}
+		label := rest[:1]
+		if label < "A" || label > "D" {
+			continue
+		}
+		if !strings.HasPrefix(rest[1:], pattern.suffix) {
+			continue
+		}
+		return optionalBracketLabel{
+			start: start,
+			end:   innerStart + 1 + len(pattern.suffix),
+			label: label,
+		}, true
+	}
+	return optionalBracketLabel{}, false
 }
 
 func addHit(hits *[]hit, category string, path string, line int, text string) {

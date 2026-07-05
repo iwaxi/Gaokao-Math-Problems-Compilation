@@ -608,6 +608,24 @@ func TestRewriteFileRemovesExamOrganizationLines(t *testing.T) {
 	}
 }
 
+func TestRewriteFileConvertsOptionalBracketLabels(t *testing.T) {
+	input := "\\begin{problem}\n" +
+		"三选一. 【A】求第一问. 【B】求第二问.\n\n" +
+		"【\\(\\mathrm{C}\\)】求第三问.\n" +
+		"\\end{problem}\n"
+	got, _ := rewriteFile("content/2099/sample.tex", input)
+	want := "\\begin{problem}\n" +
+		"\\begin{optionlist}\n" +
+		"\\item[\\textbf{A.}] 求第一问.\n" +
+		"\\item[\\textbf{B.}] 求第二问.\n\n" +
+		"\\item[\\textbf{C.}] 求第三问.\n" +
+		"\\end{optionlist}\n" +
+		"\\end{problem}\n"
+	if got != want {
+		t.Fatalf("rewriteFile optional labels = %q, want %q", got, want)
+	}
+}
+
 func TestRewriteFillBlankChoiceParenthesesAfterEquals(t *testing.T) {
 	input := "\\begin{problem}\n" +
 		"当最小时，\\(BD=\\)（\\quad）.\n" +

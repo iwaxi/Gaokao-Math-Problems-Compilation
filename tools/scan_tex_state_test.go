@@ -342,6 +342,31 @@ func TestContainsExamOrganizationLineReportsChoiceCountLines(t *testing.T) {
 	}
 }
 
+func TestScanFileReportsOptionalBracketLabels(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sample.tex")
+	input := "\\begin{problem}\n" +
+		"三选一. 【A】求第一问. 【B】求第二问.\n\n" +
+		"【\\(\\mathrm{C}\\)】求第三问.\n" +
+		"\\end{problem}\n"
+	if err := os.WriteFile(path, []byte(input), 0644); err != nil {
+		t.Fatal(err)
+	}
+	var hits []hit
+	if err := scanFile(path, &hits); err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, h := range hits {
+		if h.category == "optional_bracket_label" {
+			count++
+		}
+	}
+	if count != 2 {
+		t.Fatalf("optional_bracket_label hits = %d, want 2", count)
+	}
+}
+
 func TestScanLineOutsideMathKeepsMathStateAcrossLines(t *testing.T) {
 	mode := mathNone
 

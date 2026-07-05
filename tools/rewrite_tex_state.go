@@ -53,10 +53,12 @@ var enableQuadrantFill bool
 var enableNegativeNumbers bool
 var enableFillBlanks bool
 var enableUnitSpacing bool
+var onlyOptionalLabels bool
 
 func main() {
 	root := flag.String("root", "content", "content root or a single TeX file")
 	write := flag.Bool("write", false, "write changes to files")
+	optionalOnly := flag.Bool("optional-labels-only", false, "rewrite only bracketed optional A/B/C/D labels")
 	titles := flag.Bool("titles", true, "rewrite title-level normalizations")
 	labels := flag.Bool("labels", true, "rewrite subproblem labels")
 	latin := flag.Bool("latin", false, "rewrite naked Latin math tokens outside math mode")
@@ -77,6 +79,7 @@ func main() {
 	enableNegativeNumbers = *negativeNumbers
 	enableFillBlanks = *fillBlanks
 	enableUnitSpacing = *unitSpacing
+	onlyOptionalLabels = *optionalOnly
 
 	files, err := collectRewriteFiles(*root)
 	if err != nil {
@@ -158,6 +161,12 @@ func collectRewriteFiles(root string) ([]string, error) {
 }
 
 func rewriteFile(path string, input string) (string, []rewriteChange) {
+	if onlyOptionalLabels {
+		var changes []rewriteChange
+		rewritten := recordRewriteStage(path, input, rewriteOptionalLabelBlocks, "optional_label_block", "bracketed optional labels", "optionlist labels", &changes)
+		return rewritten, changes
+	}
+
 	lines := strings.SplitAfter(input, "\n")
 	var out strings.Builder
 	var changes []rewriteChange
@@ -271,6 +280,7 @@ func rewriteFile(path string, input string) (string, []rewriteChange) {
 	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteProblemFigurePlacement, "problem_figure_placement", "condition figure before subquestions", "condition figure after subquestions", &changes)
 	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteSolutionFigurePlacement, "solution_figure_placement", "solution figure outside solution", "solution figure inside solution", &changes)
 	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteTinyConditionFigures, "tiny_condition_figure", "tiny condition figure", "larger condition figure", &changes)
+	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteOptionalLabelBlocks, "optional_label_block", "bracketed optional labels", "optionlist labels", &changes)
 	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteExamOrganizationLines, "exam_organization_line", "exam organization line", "removed exam organization line", &changes)
 	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteEnvironmentSpacing, "environment_spacing", "adjacent environments", "blank line between environments", &changes)
 	return rewrittenOutput, changes
@@ -3227,6 +3237,191 @@ func enlargeTinyFigureLine(line string) string {
 	return line
 }
 
+func rewriteOptionalLabelBlocks(input string) string {
+	lines := strings.SplitAfter(input, "\n")
+	var out []string
+	changed := false
+	for i := 0; i < len(lines); {
+		line, _ := splitRewriteLineEnding(lines[i])
+		if startsRewriteProblem(strings.TrimSpace(line)) {
+			block, next := collectRewriteProblemBlock(lines, i)
+			rewritten, ok := rewriteOptionalLabelsInProblem(block)
+			if ok {
+				out = append(out, rewritten...)
+				changed = true
+			} else {
+				out = append(out, block...)
+			}
+			i = next
+			continue
+		}
+		out = append(out, lines[i])
+		i++
+	}
+	if !changed {
+		return input
+	}
+	return strings.Join(out, "")
+}
+
+func collectRewriteProblemBlock(lines []string, start int) ([]string, int) {
+	for i := start; i < len(lines); i++ {
+		line, _ := splitRewriteLineEnding(lines[i])
+		if endsRewriteProblem(strings.TrimSpace(line)) {
+			return lines[start : i+1], i + 1
+		}
+	}
+	return lines[start:], len(lines)
+}
+
+func rewriteOptionalLabelsInProblem(block []string) ([]string, bool) {
+	if countOptionalBracketLabelsInBlock(block) < 2 {
+		return nil, false
+	}
+	var out []string
+	inOptionList := false
+	changed := false
+	for _, lineWithNL := range block {
+		line, suffix := splitRewriteLineEnding(lineWithNL)
+		trimmed := strings.TrimSpace(line)
+		if endsRewriteProblem(trimmed) && inOptionList {
+			out = append(out, `\end{optionlist}`+"\n")
+			inOptionList = false
+		}
+		if !inOptionList && isRewriteChoiceCountOrganizationLine(trimmed) && len(findRewriteOptionalBracketLabels(line)) == 0 {
+			changed = true
+			continue
+		}
+		if itemLines, ok := rewriteOptionalLabelLine(line, suffix); ok {
+			if !inOptionList {
+				out = append(out, `\begin{optionlist}`+"\n")
+				inOptionList = true
+			}
+			out = append(out, itemLines...)
+			changed = true
+			continue
+		}
+		out = append(out, lineWithNL)
+	}
+	if inOptionList {
+		out = append(out, `\end{optionlist}`+"\n")
+		changed = true
+	}
+	return out, changed
+}
+
+func countOptionalBracketLabelsInBlock(lines []string) int {
+	count := 0
+	for _, lineWithNL := range lines {
+		line, _ := splitRewriteLineEnding(lineWithNL)
+		count += len(findRewriteOptionalBracketLabels(line))
+	}
+	return count
+}
+
+func rewriteOptionalLabelLine(line string, suffix string) ([]string, bool) {
+	labels := findRewriteOptionalBracketLabels(line)
+	if len(labels) == 0 {
+		return nil, false
+	}
+	var itemLines []string
+	lastEnd := 0
+	current := ""
+	for idx, label := range labels {
+		prefix := line[lastEnd:label.start]
+		if idx == 0 {
+			prefix = stripRewriteChoiceCountPrefix(prefix)
+			if strings.TrimSpace(prefix) != "" {
+				itemLines = append(itemLines, strings.TrimRight(prefix, " \t")+"\n")
+			}
+		} else {
+			current += prefix
+			itemLines = append(itemLines, strings.TrimRight(current, " \t")+"\n")
+		}
+		current = `\item[\textbf{` + label.label + `.}] `
+		lastEnd = label.end
+		for lastEnd < len(line) {
+			r, size := utf8.DecodeRuneInString(line[lastEnd:])
+			if r != ' ' && r != '\t' && r != '　' {
+				break
+			}
+			lastEnd += size
+		}
+	}
+	current += line[lastEnd:]
+	itemLines = append(itemLines, strings.TrimRight(current, " \t")+suffix)
+	return itemLines, true
+}
+
+func stripRewriteChoiceCountPrefix(prefix string) string {
+	trimmed := strings.TrimSpace(prefix)
+	trimmed = strings.TrimRight(trimmed, ".。")
+	trimmed = strings.TrimSpace(strings.TrimPrefix(trimmed, `\textbf{`))
+	trimmed = strings.TrimSuffix(trimmed, "}")
+	if isRewriteChoiceCountOrganizationLine(trimmed) {
+		return ""
+	}
+	return prefix
+}
+
+type rewriteOptionalBracketLabel struct {
+	start int
+	end   int
+	label string
+}
+
+func findRewriteOptionalBracketLabels(line string) []rewriteOptionalBracketLabel {
+	var labels []rewriteOptionalBracketLabel
+	for i := 0; i < len(line); {
+		if label, ok := readRewriteOptionalBracketLabel(line, i); ok {
+			labels = append(labels, label)
+			i = label.end
+			continue
+		}
+		_, size := utf8.DecodeRuneInString(line[i:])
+		if size <= 0 {
+			size = 1
+		}
+		i += size
+	}
+	return labels
+}
+
+func readRewriteOptionalBracketLabel(line string, start int) (rewriteOptionalBracketLabel, bool) {
+	patterns := []struct {
+		prefix string
+		suffix string
+	}{
+		{`【`, `】`},
+		{`【\(`, `\)】`},
+		{`【\(\mathrm{`, `}\)】`},
+		{`\(\text{【`, `】}\)`},
+	}
+	for _, pattern := range patterns {
+		if !strings.HasPrefix(line[start:], pattern.prefix) {
+			continue
+		}
+		innerStart := start + len(pattern.prefix)
+		rest := line[innerStart:]
+		if len(rest) == 0 {
+			continue
+		}
+		label := rest[:1]
+		if label < "A" || label > "D" {
+			continue
+		}
+		if !strings.HasPrefix(rest[1:], pattern.suffix) {
+			continue
+		}
+		return rewriteOptionalBracketLabel{
+			start: start,
+			end:   innerStart + 1 + len(pattern.suffix),
+			label: label,
+		}, true
+	}
+	return rewriteOptionalBracketLabel{}, false
+}
+
 func rewriteExamOrganizationLines(input string) string {
 	lines := strings.SplitAfter(input, "\n")
 	var out []string
@@ -3278,6 +3473,18 @@ func isRewriteExamOrganizationLine(trimmed string) bool {
 		return true
 	case strings.Contains(trimmed, "任选一题") || strings.Contains(trimmed, "选作一题") ||
 		strings.Contains(trimmed, "多做") && strings.Contains(trimmed, "计分"):
+		return true
+	case isRewriteChoiceCountOrganizationLine(trimmed):
+		return true
+	default:
+		return false
+	}
+}
+
+func isRewriteChoiceCountOrganizationLine(trimmed string) bool {
+	trimmed = strings.TrimSpace(strings.TrimRight(trimmed, ".。"))
+	switch trimmed {
+	case "三选二", "三选一", "二选一", "四选一", "四选二", "二选二", "三选三":
 		return true
 	default:
 		return false
