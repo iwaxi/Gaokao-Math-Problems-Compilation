@@ -1372,7 +1372,7 @@ func containsInlineConditionList(s string) bool {
 		return false
 	}
 	plain := stripInlineMath(s)
-	if countCircledMarkers(s) >= 2 {
+	if countCircledMarkers(s) >= 2 && hasConditionCue(plain) {
 		return true
 	}
 	if hasConditionCue(plain) && hasOrderedLabelSequence(plain) {
@@ -1487,7 +1487,7 @@ func hasOrderedLabelSequence(s string) bool {
 }
 
 func hasConditionCue(s string) bool {
-	for _, cue := range []string{"下列命题", "下列条件", "下列结论", "下列说法", "以下命题", "以下条件", "以下结论", "有下列", "有以下", "满足下列", "满足以下"} {
+	for _, cue := range []string{"下列命题", "下列条件", "下列结论", "下列说法", "下列判断", "下列论断", "以下命题", "以下条件", "以下结论", "以下说法", "以下判断", "以下论断", "有下列", "有以下", "给出下列", "给出以下", "满足下列", "满足以下", "结论如下"} {
 		if strings.Contains(s, cue) {
 			return true
 		}

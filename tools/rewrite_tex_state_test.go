@@ -212,6 +212,27 @@ func TestRewriteLineOutsideMathSkipsMultilineDoubleDollarMath(t *testing.T) {
 	}
 }
 
+func TestRewriteLineOutsideMathPreservesInvalidBytes(t *testing.T) {
+	mode := mathNone
+	input := "至少" + string([]byte{0xff}) + `\fillinblank{}`
+	got := rewriteLineOutsideMath(input, &mode, false, false)
+	if got != input {
+		t.Fatalf("rewriteLineOutsideMath invalid bytes = %q, want %q", got, input)
+	}
+}
+
+func TestRewriteFileSkipsBareNegativeNumbersInTikz(t *testing.T) {
+	input := "\\begin{problem}\n" +
+		"\\begin{tikzpicture}\n" +
+		"\\draw (-0.12,0) -- (0.12,0);\n" +
+		"\\end{tikzpicture}\n" +
+		"\\end{problem}\n"
+	got, _ := rewriteFile("content/2099/sample.tex", input)
+	if got != input {
+		t.Fatalf("rewriteFile tikz negative changed = %q, want unchanged", got)
+	}
+}
+
 func TestRewriteOldTrigSymbols(t *testing.T) {
 	tests := []struct {
 		line string
@@ -244,6 +265,274 @@ func TestRewriteFillBlankSpacing(t *testing.T) {
 	want := `离心率为\fillinblank{}，且 \(a=\fillinblank{}\)，结果为\fillinblank{}.`
 	if got != want {
 		t.Fatalf("rewriteFillBlankSpacing = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteFileSeparatesTopLevelEnvironments(t *testing.T) {
+	input := "\\begin{problem}\n" +
+		"题干.\n" +
+		"\\end{problem}\n" +
+		"\\begin{solution}\n" +
+		"解析.\n" +
+		"\\end{solution}\n" +
+		"\\begin{problem}\n" +
+		"下一题.\n" +
+		"\\end{problem}\n"
+	got, _ := rewriteFile("content/2099/sample.tex", input)
+	want := "\\begin{problem}\n" +
+		"题干.\n" +
+		"\\end{problem}\n\n" +
+		"\\begin{solution}\n" +
+		"解析.\n" +
+		"\\end{solution}\n\n" +
+		"\\begin{problem}\n" +
+		"下一题.\n" +
+		"\\end{problem}\n"
+	if got != want {
+		t.Fatalf("rewriteFile environment spacing = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteFileMovesSolutionFigureIntoFollowingSolution(t *testing.T) {
+	input := "\\begin{problem}\n" +
+		"题干.\n" +
+		"\\end{problem}\n" +
+		"\\begin{answer}\n" +
+		"B\n" +
+		"\\end{answer}\n\n" +
+		"\\bitmapfigure[max width=3cm]{img/2099/sample/q9_solution_fig1.png}\n\n" +
+		"\\begin{solution}\n" +
+		"解析文字.\n" +
+		"\\end{solution}\n"
+	got, _ := rewriteFile("content/2099/sample.tex", input)
+	want := "\\begin{problem}\n" +
+		"题干.\n" +
+		"\\end{problem}\n\n" +
+		"\\begin{answer}\n" +
+		"B\n" +
+		"\\end{answer}\n\n" +
+		"\\begin{solution}\n\n" +
+		"\\bitmapfigure[max width=3cm]{img/2099/sample/q9_solution_fig1.png}\n\n" +
+		"解析文字.\n" +
+		"\\end{solution}\n"
+	if got != want {
+		t.Fatalf("rewriteFile solution figure placement = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteFileCollapsesProblemDisplayMath(t *testing.T) {
+	input := "\\begin{problem}\n" +
+		"设函数\n" +
+		"\\[\n" +
+		"f(x)=\\frac{x^2+(3a+1)x+c}{x+a},\\qquad a,c\\in\\R\n" +
+		"\\]\n" +
+		"\\begin{enumerate}\n" +
+		"\\item 求值.\n" +
+		"\\end{enumerate}\n" +
+		"\\end{problem}\n"
+	got, _ := rewriteFile("content/2099/sample.tex", input)
+	want := "\\begin{problem}\n" +
+		"设函数 \\(f(x)=\\frac{x^2+(3a+1)x+c}{x+a},\\qquad a,c\\in\\R\\)\n" +
+		"\\begin{enumerate}\n" +
+		"\\item 求值.\n" +
+		"\\end{enumerate}\n" +
+		"\\end{problem}\n"
+	if got != want {
+		t.Fatalf("rewriteFile problem display math = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteFileConvertsRawChoiceLines(t *testing.T) {
+	input := "\\begin{problem}\n" +
+		"则正确的是（\\quad）\n\n" +
+		"A. 选项甲\n\n" +
+		"B. 选项乙\n\n" +
+		"C. 选项丙\n\n" +
+		"D. 选项丁\n" +
+		"\\end{problem}\n"
+	got, _ := rewriteFile("content/2099/sample.tex", input)
+	want := "\\begin{problem}\n" +
+		"则正确的是（\\quad）\n\n" +
+		"\\choices\n" +
+		"    {选项甲}\n" +
+		"    {选项乙}\n" +
+		"    {选项丙}\n" +
+		"    {选项丁}\n" +
+		"\\end{problem}\n"
+	if got != want {
+		t.Fatalf("rewriteFile raw choices = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteFileCleansManualChoiceLineBreaks(t *testing.T) {
+	input := "\\begin{problem}\n" +
+		"则正确的是（\\quad）\n\n" +
+		"\\choices\n" +
+		"    {有最大项，有最小项}\n" +
+		"    {有最大项，无最小项}\n" +
+		"    {无最大项，有最小项}\n" +
+		"    {\\parbox[t]{3.2cm}{\\centering 无最大项，\\\\无最小项}}\n" +
+		"\\end{problem}\n"
+	got, _ := rewriteFile("content/2099/sample.tex", input)
+	want := "\\begin{problem}\n" +
+		"则正确的是（\\quad）\n\n" +
+		"\\choices\n" +
+		"    {有最大项，有最小项}\n" +
+		"    {有最大项，无最小项}\n" +
+		"    {无最大项，有最小项}\n" +
+		"    {无最大项，无最小项}\n" +
+		"\\end{problem}\n"
+	if got != want {
+		t.Fatalf("rewriteFile manual choice breaks = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteFileConvertsInlineMathCircledConditions(t *testing.T) {
+	input := "\\begin{problem}\n" +
+		"在条件 \\(\\circled{1}\\)\\(ac=\\sqrt{3}\\)，\\(\\circled{2}\\)\\(c\\sin A=3\\)，\\(\\circled{3}\\)\\(c=\\sqrt{3}b\\) 这三个条件中任选一个，补充在下面问题中.\n" +
+		"\\end{problem}\n"
+	got, _ := rewriteFile("content/2099/sample.tex", input)
+	want := "\\begin{problem}\n" +
+		"在条件\n" +
+		"\\begin{circlelist}\n" +
+		"\\item \\(ac=\\sqrt{3}\\)，\n" +
+		"\\item \\(c\\sin A=3\\)，\n" +
+		"\\item \\(c=\\sqrt{3}b\\)\n" +
+		"\\end{circlelist}\n" +
+		"这三个条件中任选一个，补充在下面问题中.\n" +
+		"\\end{problem}\n"
+	if got != want {
+		t.Fatalf("rewriteFile inline math circled conditions = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteFileConvertsConditionEnumerateToCircleList(t *testing.T) {
+	input := "\\begin{problem}\n" +
+		"在\n" +
+		"\\begin{enumerate}[label={（\\arabic*）},itemsep=0.2em]\n" +
+		"\\item \\(ac=\\sqrt3\\)，\n" +
+		"\\item \\(c\\sin A=3\\)，\n" +
+		"\\item \\(c=\\sqrt3\\,b\\) 这三个条件中任选一个，补充在下面问题中.\n" +
+		"\\end{enumerate}\n" +
+		"问题：是否存在三角形？\n" +
+		"\\end{problem}\n"
+	got, _ := rewriteFile("content/2099/sample.tex", input)
+	want := "\\begin{problem}\n" +
+		"在\n" +
+		"\\begin{circlelist}\n" +
+		"\\item \\(ac=\\sqrt3\\)\n" +
+		"\\item \\(c\\sin A=3\\)\n" +
+		"\\item \\(c=\\sqrt3\\,b\\)\n" +
+		"\\end{circlelist}\n\n" +
+		"这三个条件中任选一个，补充在下面问题中.\n" +
+		"问题：是否存在三角形？\n" +
+		"\\end{problem}\n"
+	if got != want {
+		t.Fatalf("rewriteFile condition enumerate = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteFileSplitsPropertyListFromSubquestions(t *testing.T) {
+	input := "\\begin{problem}\n" +
+		"已知数列. 给出两个性质：\n\n" +
+		"\\begin{enumerate}\n" +
+		"\\item 性质甲；\n\n" +
+		"\\item 性质乙.\n\n" +
+		"\\item 若条件一，说明理由；\n" +
+		"\\item 若条件二，说明理由.\n" +
+		"\\end{enumerate}\n" +
+		"\\end{problem}\n"
+	got, _ := rewriteFile("content/2099/sample.tex", input)
+	want := "\\begin{problem}\n" +
+		"已知数列. 给出两个性质：\n\n" +
+		"\\begin{circlelist}\n" +
+		"\\item 性质甲；\n" +
+		"\\item 性质乙.\n" +
+		"\\end{circlelist}\n\n" +
+		"\\begin{romanlist}\n" +
+		"\\item 若条件一，说明理由；\n" +
+		"\\item 若条件二，说明理由.\n" +
+		"\\end{romanlist}\n" +
+		"\\end{problem}\n"
+	if got != want {
+		t.Fatalf("rewriteFile property list = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteFileNormalizesRomanEnumerateList(t *testing.T) {
+	input := "\\begin{problem}\n" +
+		"题干：\n\n" +
+		"\\begin{enumerate}[label={（\\roman*）},itemsep=0.2em]\n" +
+		"\\item 第一问；\n" +
+		"\\item 第二问.\n" +
+		"\\end{enumerate}\n" +
+		"\\end{problem}\n"
+	got, _ := rewriteFile("content/2099/sample.tex", input)
+	want := "\\begin{problem}\n" +
+		"题干：\n\n" +
+		"\\begin{romanlist}\n" +
+		"\\item 第一问；\n" +
+		"\\item 第二问.\n" +
+		"\\end{romanlist}\n" +
+		"\\end{problem}\n"
+	if got != want {
+		t.Fatalf("rewriteFile roman enumerate = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteFileRemovesExamOrganizationLines(t *testing.T) {
+	input := "\\section{解答题}\n\n" +
+		"\\section{选作题}\n" +
+		"\\noindent\\textbf{【选修 4-4：坐标系与参数方程】}\n" +
+		"\\begin{problem}\n题干.\n\\end{problem}\n"
+	got, _ := rewriteFile("content/2099/sample.tex", input)
+	want := "\\section{解答题}\n\n" +
+		"\\begin{problem}\n题干.\n\\end{problem}\n"
+	if got != want {
+		t.Fatalf("rewriteFile exam organization = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteFillBlankChoiceParenthesesAfterEquals(t *testing.T) {
+	input := "\\begin{problem}\n" +
+		"当最小时，\\(BD=\\)（\\quad）.\n" +
+		"\\end{problem}\n"
+	got, _ := rewriteFile("content/2099/sample.tex", input)
+	want := "\\begin{problem}\n" +
+		"当最小时，\\(BD=\\)\\fillinblank{}。\n" +
+		"\\end{problem}\n"
+	if got != want {
+		t.Fatalf("rewriteFile fill blank parentheses = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteFileKeepsChoiceParenthesesInChoiceProblem(t *testing.T) {
+	input := "\\begin{problem}\n" +
+		"若 \\(\\sin x=\\)（\\quad）\n\n" +
+		"\\choices\n" +
+		"    {甲}\n" +
+		"    {乙}\n" +
+		"    {丙}\n" +
+		"    {丁}\n" +
+		"\\end{problem}\n"
+	got, _ := rewriteFile("content/2099/sample.tex", input)
+	if got != input {
+		t.Fatalf("rewriteFile choice parentheses changed = %q, want unchanged", got)
+	}
+}
+
+func TestRewriteFileEnlargesTinyConditionFigure(t *testing.T) {
+	input := "\\begin{problem}\n" +
+		"如图，求证.\n\n" +
+		"\\bitmapinclude[max width=3.5cm,max totalheight=4.8cm]{img/2099/sample/q18_fig1.png}\n" +
+		"\\end{problem}\n"
+	got, _ := rewriteFile("content/2099/sample.tex", input)
+	want := "\\begin{problem}\n" +
+		"如图，求证.\n\n" +
+		"\\bitmapinclude[max width=6.0cm,max totalheight=4.8cm]{img/2099/sample/q18_fig1.png}\n" +
+		"\\end{problem}\n"
+	if got != want {
+		t.Fatalf("rewriteFile tiny condition figure = %q, want %q", got, want)
 	}
 }
 

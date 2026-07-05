@@ -335,6 +335,9 @@ func TestListAndUnitLayoutScans(t *testing.T) {
 	if !containsInlineConditionList(`关于函数 \(f(x)\)，有下列命题 \(\circled{1}\) 正确；\(\circled{2}\) 错误.`) {
 		t.Fatal("inline circled condition list should be reported")
 	}
+	if containsInlineConditionList(`已知两个圆：\(x^2+y^2=1\)\circled{1} 与 \(x^2+(y-3)^2=1\)\circled{2}，则由\circled{1}式减去\circled{2}式可得对称轴方程.`) {
+		t.Fatal("equation labels should not be reported as inline condition lists")
+	}
 	if containsInlineConditionList(`关于函数 \(f(x)\)，有下列命题：\begin{circlelist}\item 正确；\item 错误.\end{circlelist}`) {
 		t.Fatal("circlelist condition list should not be reported")
 	}

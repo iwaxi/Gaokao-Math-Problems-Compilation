@@ -213,11 +213,14 @@ func rewriteFile(path string, input string) (string, []rewriteChange) {
 			latinAllowed := enableLatin && !skipLabelLatinRewrite && latinRewriteAllowed(rewritten, zone)
 			labelAllowed := enableLabels && !skipLabelLatinRewrite
 			oldPunctuation := enablePunctuation
+			oldNegativeNumbers := enableNegativeNumbers
 			if isLikelyTikzCommandLine(rewritten) {
 				enablePunctuation = false
+				enableNegativeNumbers = false
 			}
 			rewritten = rewriteLineOutsideMath(rewritten, &mode, labelAllowed, latinAllowed)
 			enablePunctuation = oldPunctuation
+			enableNegativeNumbers = oldNegativeNumbers
 		}
 		if zone == rewriteStem && !inCustomDisplay && !skipLabelLatinRewrite {
 			rewritten = rewriteInlineStemLists(rewritten)
@@ -251,37 +254,144 @@ func rewriteFile(path string, input string) (string, []rewriteChange) {
 	}
 
 	rewrittenOutput := out.String()
-	circleListOutput := rewriteCircleListTrailingQuestions(rewrittenOutput)
-	if circleListOutput != rewrittenOutput {
-		changes = append(changes, rewriteChange{
-			kind:   "circlelist_trailing_question",
+	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteProblemDisplayMath, "problem_display_math", "display math in problem stem", "inline math in problem stem", &changes)
+	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteCircleListTrailingQuestions, "circlelist_trailing_question", "trailing question inside circlelist item", "trailing question after circlelist", &changes)
+	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteStandaloneSubquestionBlocks, "standalone_subquestion_block", "standalone （1）/（2） subquestion lines", "enumerate subquestion block", &changes)
+	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteRawChoiceBlocks, "raw_choice_block", "raw A/B/C/D option lines", `\choices option block`, &changes)
+	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteConditionEnumerateBlocks, "condition_enumerate_block", "condition list in enumerate", "condition list in circlelist", &changes)
+	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteRomanEnumerateBlocks, "roman_enumerate_block", "roman subquestion enumerate", "romanlist subquestion block", &changes)
+	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteProblemFillBlankParentheses, "fillblank_parentheses", "fill blank written as （\\quad）", `\fillinblank{}`, &changes)
+	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteProblemFigurePlacement, "problem_figure_placement", "condition figure before subquestions", "condition figure after subquestions", &changes)
+	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteSolutionFigurePlacement, "solution_figure_placement", "solution figure outside solution", "solution figure inside solution", &changes)
+	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteTinyConditionFigures, "tiny_condition_figure", "tiny condition figure", "larger condition figure", &changes)
+	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteExamOrganizationLines, "exam_organization_line", "exam organization line", "removed exam organization line", &changes)
+	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteEnvironmentSpacing, "environment_spacing", "adjacent environments", "blank line between environments", &changes)
+	return rewrittenOutput, changes
+}
+
+func recordRewriteStage(path string, input string, fn func(string) string, kind string, before string, after string, changes *[]rewriteChange) string {
+	output := fn(input)
+	if output != input {
+		*changes = append(*changes, rewriteChange{
+			kind:   kind,
 			path:   path,
 			line:   1,
-			before: "trailing question inside circlelist item",
-			after:  "trailing question after circlelist",
+			before: before,
+			after:  after,
 		})
 	}
-	standaloneListOutput := rewriteStandaloneSubquestionBlocks(circleListOutput)
-	if standaloneListOutput != circleListOutput {
-		changes = append(changes, rewriteChange{
-			kind:   "standalone_subquestion_block",
-			path:   path,
-			line:   1,
-			before: "standalone （1）/（2） subquestion lines",
-			after:  "enumerate subquestion block",
-		})
+	return output
+}
+
+func rewriteProblemDisplayMath(input string) string {
+	lines := strings.SplitAfter(input, "\n")
+	var out []string
+	changed := false
+	inProblem := false
+	for i := 0; i < len(lines); {
+		line, suffix := splitRewriteLineEnding(lines[i])
+		trimmed := strings.TrimSpace(line)
+		if startsRewriteProblem(trimmed) {
+			inProblem = true
+		}
+		if inProblem {
+			if mathLines, next, ok := collectDisplayMathBlock(lines, i); ok {
+				inline := `\(` + flattenDisplayMathLines(mathLines) + `\)`
+				if len(out) > 0 && !isBlankLine(out[len(out)-1]) && !strings.HasPrefix(strings.TrimSpace(out[len(out)-1]), `\begin`) {
+					prevLine, prevSuffix := splitRewriteLineEnding(out[len(out)-1])
+					out[len(out)-1] = strings.TrimRightFunc(prevLine, unicode.IsSpace) + " " + inline + prevSuffix
+				} else {
+					out = append(out, inline+"\n")
+				}
+				changed = true
+				i = next
+				continue
+			}
+		}
+		out = append(out, line+suffix)
+		if endsRewriteProblem(trimmed) {
+			inProblem = false
+		}
+		i++
 	}
-	movedOutput := rewriteProblemFigurePlacement(standaloneListOutput)
-	if movedOutput != standaloneListOutput {
-		changes = append(changes, rewriteChange{
-			kind:   "problem_figure_placement",
-			path:   path,
-			line:   1,
-			before: "condition figure before subquestions",
-			after:  "condition figure after subquestions",
-		})
+	if !changed {
+		return input
 	}
-	return movedOutput, changes
+	return strings.Join(out, "")
+}
+
+func collectDisplayMathBlock(lines []string, start int) ([]string, int, bool) {
+	line, _ := splitRewriteLineEnding(lines[start])
+	trimmed := strings.TrimSpace(line)
+	if strings.HasPrefix(trimmed, `\[`) {
+		var mathLines []string
+		first := strings.TrimSpace(strings.TrimPrefix(trimmed, `\[`))
+		if end := strings.Index(first, `\]`); end >= 0 {
+			mathLines = append(mathLines, first[:end])
+			return mathLines, start + 1, true
+		}
+		if first != "" {
+			mathLines = append(mathLines, first)
+		}
+		for i := start + 1; i < len(lines); i++ {
+			current, _ := splitRewriteLineEnding(lines[i])
+			part := strings.TrimSpace(current)
+			if end := strings.Index(part, `\]`); end >= 0 {
+				if strings.TrimSpace(part[:end]) != "" {
+					mathLines = append(mathLines, part[:end])
+				}
+				return mathLines, i + 1, true
+			}
+			mathLines = append(mathLines, part)
+		}
+		return nil, start, false
+	}
+	for _, env := range []string{"align", "align*", "equation", "equation*", "gather", "gather*", "aligned"} {
+		begin := `\begin{` + env + `}`
+		if !strings.HasPrefix(trimmed, begin) {
+			continue
+		}
+		endEnv := `\end{` + env + `}`
+		var mathLines []string
+		first := strings.TrimSpace(strings.TrimPrefix(trimmed, begin))
+		if end := strings.Index(first, endEnv); end >= 0 {
+			mathLines = append(mathLines, first[:end])
+			return mathLines, start + 1, true
+		}
+		if first != "" {
+			mathLines = append(mathLines, first)
+		}
+		for i := start + 1; i < len(lines); i++ {
+			current, _ := splitRewriteLineEnding(lines[i])
+			part := strings.TrimSpace(current)
+			if end := strings.Index(part, endEnv); end >= 0 {
+				if strings.TrimSpace(part[:end]) != "" {
+					mathLines = append(mathLines, part[:end])
+				}
+				return mathLines, i + 1, true
+			}
+			mathLines = append(mathLines, part)
+		}
+		return nil, start, false
+	}
+	return nil, start, false
+}
+
+func flattenDisplayMathLines(lines []string) string {
+	var parts []string
+	for _, line := range lines {
+		part := strings.TrimSpace(line)
+		if part == "" {
+			continue
+		}
+		part = strings.TrimSuffix(part, `\\`)
+		part = strings.ReplaceAll(part, "&", "")
+		part = strings.TrimSpace(part)
+		if part != "" {
+			parts = append(parts, part)
+		}
+	}
+	return strings.Join(parts, " ")
 }
 
 var examDisplayCommands = []string{
@@ -434,6 +544,11 @@ func rewriteOldTrigWords(line string) string {
 			continue
 		}
 		r, size := utf8.DecodeRuneInString(line[i:])
+		if r == utf8.RuneError && size == 1 {
+			out.WriteByte(line[i])
+			i++
+			continue
+		}
 		out.WriteRune(r)
 		i += size
 	}
@@ -515,6 +630,9 @@ func rewriteUnderlineFillBlanks(line string) string {
 }
 
 func rewriteFillBlankSpacing(line string) string {
+	if strings.Contains(line, `\begin{array}`) || strings.Contains(line, `\begin{tabular}`) {
+		return line
+	}
 	line = regexp.MustCompile(`\\hfill[ \t　]*(\\fillinblank\{\})`).ReplaceAllString(line, `$1`)
 	line = regexp.MustCompile(`[ \t　]+(\\fillinblank\{\})`).ReplaceAllString(line, `$1`)
 	return line
@@ -676,6 +794,11 @@ func rewriteTextSegment(segment string, prior string, rewriteLabels bool, rewrit
 			}
 		}
 		r, size := utf8.DecodeRuneInString(segment[i:])
+		if r == utf8.RuneError && size == 1 {
+			out.WriteByte(segment[i])
+			i++
+			continue
+		}
 		out.WriteRune(r)
 		i += size
 	}
@@ -965,6 +1088,10 @@ func splitConditionTrailingQuestion(item string) (string, string) {
 		{"。问", len("。")},
 		{" 中，", 0},
 		{"中，", 0},
+		{" 这三个条件中任选一个", len(" ")},
+		{"这三个条件中任选一个", 0},
+		{" 这两个条件中任选一个", len(" ")},
+		{"这两个条件中任选一个", 0},
 		{" 那么", len(" ")},
 		{" 则", len(" ")},
 	}
@@ -991,6 +1118,7 @@ func hasConditionTrailingQuestionCue(item string) bool {
 	for _, cue := range []string{
 		". 求", "。求", ". 问", "。问", ". 那么", "。那么", "，那么", ". 则", "。则",
 		". 记", "。记", "；记", "; 记", ". 若", "。若", ". 其中", "。其中", " 中，", "中，",
+		"这三个条件中任选一个", "这两个条件中任选一个",
 	} {
 		if strings.Contains(item, cue) {
 			return true
@@ -1078,6 +1206,38 @@ func collectCircledMarkersOutsideMath(line string) []inlineListMarker {
 			i += runeSize
 		}
 	})
+	markers = append(markers, collectInlineMathCircledMarkers(line)...)
+	sort.Slice(markers, func(i, j int) bool {
+		return markers[i].start < markers[j].start
+	})
+	return markers
+}
+
+func collectInlineMathCircledMarkers(line string) []inlineListMarker {
+	var markers []inlineListMarker
+	for i := 0; i < len(line); {
+		if strings.HasPrefix(line[i:], `\(\circled{`) {
+			start := i + len(`\(\circled{`)
+			j := start
+			for j < len(line) && isASCIIDigit(line[j]) {
+				j++
+			}
+			if j > start && strings.HasPrefix(line[j:], `}\)`) {
+				num, err := strconv.Atoi(line[start:j])
+				if err == nil {
+					markers = append(markers, inlineListMarker{
+						start: i,
+						end:   j + len(`}\)`),
+						num:   num,
+					})
+					i = j + len(`}\)`)
+					continue
+				}
+			}
+		}
+		_, size := utf8.DecodeRuneInString(line[i:])
+		i += size
+	}
 	return markers
 }
 
@@ -1223,7 +1383,7 @@ func hasCircledListIntro(prefix string) bool {
 	if strings.Contains(prefix, "编号为") || strings.Contains(prefix, "记为") || strings.Contains(prefix, "表示为") {
 		return false
 	}
-	return strings.HasSuffix(prefix, "：") || strings.HasSuffix(prefix, ":")
+	return strings.HasSuffix(prefix, "：") || strings.HasSuffix(prefix, ":") || strings.Contains(prefix, "条件")
 }
 
 func shouldRewriteTextHalfwidthPunct(prior string, after string) bool {
@@ -2023,6 +2183,499 @@ func trimTrailingNewline(line string) (string, string) {
 	return line, ""
 }
 
+func rewriteRawChoiceBlocks(input string) string {
+	lines := strings.SplitAfter(input, "\n")
+	var out []string
+	changed := false
+	inProblem := false
+	for i := 0; i < len(lines); {
+		line, suffix := splitRewriteLineEnding(lines[i])
+		trimmed := strings.TrimSpace(line)
+		if startsRewriteProblem(trimmed) {
+			inProblem = true
+		}
+		if inProblem {
+			if trimmed != "" {
+				if options, next, ok := collectRawChoiceBlock(lines, i); ok {
+					out = append(out, `\choices`+"\n")
+					for _, option := range options {
+						out = append(out, "    {"+cleanChoiceContent(option)+"}\n")
+					}
+					changed = true
+					i = next
+					continue
+				}
+			}
+			if strings.HasPrefix(trimmed, `\choices`) {
+				out = append(out, line+suffix)
+				i++
+				for arg := 0; arg < 4 && i < len(lines); arg++ {
+					argLine, argSuffix := splitRewriteLineEnding(lines[i])
+					rewritten := rewriteChoiceArgumentLine(argLine)
+					if rewritten != argLine {
+						changed = true
+					}
+					out = append(out, rewritten+argSuffix)
+					i++
+				}
+				continue
+			}
+		}
+		out = append(out, line+suffix)
+		if endsRewriteProblem(trimmed) {
+			inProblem = false
+		}
+		i++
+	}
+	if !changed {
+		return input
+	}
+	return strings.Join(out, "")
+}
+
+func collectRawChoiceBlock(lines []string, start int) ([]string, int, bool) {
+	expected := []string{"A", "B", "C", "D"}
+	var options []string
+	i := start
+	for _, label := range expected {
+		for i < len(lines) && isBlankLine(lines[i]) {
+			i++
+		}
+		if i >= len(lines) {
+			return nil, start, false
+		}
+		line, _ := splitRewriteLineEnding(lines[i])
+		got, body, ok := parseRawChoiceLine(strings.TrimSpace(line))
+		if !ok || got != label {
+			return nil, start, false
+		}
+		options = append(options, body)
+		i++
+	}
+	return options, i, true
+}
+
+func parseRawChoiceLine(trimmed string) (string, string, bool) {
+	if len(trimmed) < 3 {
+		return "", "", false
+	}
+	label := trimmed[:1]
+	if label < "A" || label > "D" {
+		return "", "", false
+	}
+	rest := strings.TrimLeftFunc(trimmed[1:], unicode.IsSpace)
+	for _, sep := range []string{".", "．", "、"} {
+		if strings.HasPrefix(rest, sep) {
+			body := strings.TrimSpace(strings.TrimPrefix(rest, sep))
+			return label, body, body != ""
+		}
+	}
+	return "", "", false
+}
+
+func rewriteChoiceArgumentLine(line string) string {
+	indentLen := len(line) - len(strings.TrimLeft(line, " \t"))
+	indent := line[:indentLen]
+	trimmed := strings.TrimSpace(line)
+	if !strings.HasPrefix(trimmed, "{") || !strings.HasSuffix(trimmed, "}") {
+		return line
+	}
+	body := strings.TrimSpace(trimmed[1 : len(trimmed)-1])
+	cleaned := cleanChoiceContent(body)
+	if cleaned == body {
+		return line
+	}
+	return indent + "{" + cleaned + "}"
+}
+
+func cleanChoiceContent(content string) string {
+	content = strings.TrimSpace(content)
+	if inner, ok := singleCommandBraceArgument(content, `\parbox`); ok {
+		content = inner
+	}
+	if inner, ok := singleCommandBraceArgument(content, `\shortstack`); ok {
+		content = inner
+	}
+	content = strings.ReplaceAll(content, `\centering`, "")
+	content = strings.ReplaceAll(content, `\\`, " ")
+	content = regexp.MustCompile(`[ \t　]+`).ReplaceAllString(content, " ")
+	content = regexp.MustCompile(`([，、；：]) `).ReplaceAllString(content, `$1`)
+	content = regexp.MustCompile(`([\p{Han}]) ([\p{Han}])`).ReplaceAllString(content, `$1$2`)
+	return strings.TrimSpace(content)
+}
+
+func singleCommandBraceArgument(content string, command string) (string, bool) {
+	if !strings.HasPrefix(content, command) {
+		return "", false
+	}
+	i := len(command)
+	for i < len(content) && content[i] == '[' {
+		next := strings.Index(content[i:], "]")
+		if next < 0 {
+			return "", false
+		}
+		i += next + 1
+	}
+	for i < len(content) && content[i] == '{' {
+		end, ok := matchingBraceEnd(content, i)
+		if !ok {
+			return "", false
+		}
+		arg := content[i+1 : end]
+		i = end + 1
+		if strings.TrimSpace(content[i:]) == "" {
+			return arg, true
+		}
+	}
+	return "", false
+}
+
+func matchingBraceEnd(s string, open int) (int, bool) {
+	if open >= len(s) || s[open] != '{' {
+		return 0, false
+	}
+	depth := 0
+	for i := open; i < len(s); i++ {
+		if s[i] == '\\' {
+			i++
+			continue
+		}
+		switch s[i] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return i, true
+			}
+		}
+	}
+	return 0, false
+}
+
+func rewriteConditionEnumerateBlocks(input string) string {
+	lines := strings.SplitAfter(input, "\n")
+	var out []string
+	changed := false
+	inProblem := false
+	for i := 0; i < len(lines); {
+		line, suffix := splitRewriteLineEnding(lines[i])
+		trimmed := strings.TrimSpace(line)
+		if startsRewriteProblem(trimmed) {
+			inProblem = true
+		}
+		if inProblem && strings.HasPrefix(trimmed, `\begin{enumerate}`) {
+			if end := matchingEnumerateBlockEnd(lines, i); end >= 0 {
+				intro := previousNonBlankLine(out)
+				if block, ok := rewriteConditionEnumerateBlock(intro, lines[i:end+1]); ok {
+					out = append(out, block...)
+					changed = true
+					i = end + 1
+					continue
+				}
+			}
+		}
+		out = append(out, line+suffix)
+		if endsRewriteProblem(trimmed) {
+			inProblem = false
+		}
+		i++
+	}
+	if !changed {
+		return input
+	}
+	return strings.Join(out, "")
+}
+
+func matchingEnumerateBlockEnd(lines []string, start int) int {
+	depth := 0
+	for i := start; i < len(lines); i++ {
+		trimmed := strings.TrimSpace(lines[i])
+		if strings.HasPrefix(trimmed, `\begin{enumerate}`) {
+			depth++
+		}
+		if strings.HasPrefix(trimmed, `\end{enumerate}`) {
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+func previousNonBlankLine(lines []string) string {
+	for i := len(lines) - 1; i >= 0; i-- {
+		trimmed := strings.TrimSpace(lines[i])
+		if trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}
+
+func rewriteConditionEnumerateBlock(intro string, block []string) ([]string, bool) {
+	inner := block[1 : len(block)-1]
+	items := parseTopLevelEnumerateItems(inner)
+	if len(items) == 0 {
+		return nil, false
+	}
+	flat := make([]string, 0, len(items))
+	for _, item := range items {
+		flat = append(flat, flattenEnumerateItem(item.lines))
+	}
+	blockText := strings.Join(flat, "\n")
+	if strings.Contains(blockText, "这三个条件中任选一个") || strings.Contains(blockText, "这两个条件中任选一个") {
+		return buildConditionOnlyEnumerate(flat), true
+	}
+	if isPropertyListIntro(intro) && len(flat) >= 2 {
+		return buildPropertyConditionEnumerate(items, flat), true
+	}
+	return nil, false
+}
+
+type rewriteEnumItem struct {
+	lines []string
+}
+
+func parseTopLevelEnumerateItems(lines []string) []rewriteEnumItem {
+	var items []rewriteEnumItem
+	var current []string
+	depth := 1
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if depth == 1 && strings.HasPrefix(trimmed, `\item`) {
+			if len(current) > 0 {
+				items = append(items, rewriteEnumItem{lines: current})
+			}
+			current = []string{line}
+			continue
+		}
+		if strings.HasPrefix(trimmed, `\begin{enumerate}`) {
+			depth++
+		}
+		if strings.HasPrefix(trimmed, `\end{enumerate}`) {
+			depth--
+		}
+		if len(current) > 0 {
+			current = append(current, line)
+		}
+	}
+	if len(current) > 0 {
+		items = append(items, rewriteEnumItem{lines: current})
+	}
+	return items
+}
+
+func flattenEnumerateItem(lines []string) string {
+	var parts []string
+	for _, lineWithNL := range lines {
+		line, _ := splitRewriteLineEnding(lineWithNL)
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, `\begin{enumerate}`) || strings.HasPrefix(trimmed, `\end{enumerate}`) {
+			continue
+		}
+		if strings.HasPrefix(trimmed, `\item`) {
+			trimmed = strings.TrimSpace(strings.TrimPrefix(trimmed, `\item`))
+		}
+		if trimmed != "" {
+			parts = append(parts, trimmed)
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+func buildConditionOnlyEnumerate(items []string) []string {
+	var out []string
+	out = append(out, `\begin{circlelist}`+"\n")
+	suffix := ""
+	for i, item := range items {
+		body := item
+		if i == len(items)-1 {
+			body, suffix = splitConditionSuffix(body)
+		}
+		body = strings.TrimRight(strings.TrimSpace(body), "，,；;")
+		out = append(out, `\item `+strings.TrimSpace(body)+"\n")
+	}
+	out = append(out, `\end{circlelist}`+"\n")
+	if suffix != "" {
+		out = append(out, "\n", suffix+"\n")
+	}
+	return out
+}
+
+func buildPropertyConditionEnumerate(items []rewriteEnumItem, flat []string) []string {
+	var out []string
+	out = append(out, `\begin{circlelist}`+"\n")
+	out = append(out, `\item `+strings.TrimSpace(flat[0])+"\n")
+	second, nested := splitNestedEnumerateLines(items[1].lines)
+	out = append(out, `\item `+strings.TrimSpace(flattenEnumerateItem(second))+"\n")
+	out = append(out, `\end{circlelist}`+"\n")
+
+	var subitems []string
+	if len(nested) > 0 {
+		subitems = flattenNestedEnumerateItems(nested)
+	}
+	for _, item := range flat[2:] {
+		subitems = append(subitems, item)
+	}
+		if len(subitems) > 0 {
+			out = append(out, "\n", `\begin{romanlist}`+"\n")
+			for _, item := range subitems {
+				out = append(out, `\item `+strings.TrimSpace(item)+"\n")
+			}
+			out = append(out, `\end{romanlist}`+"\n")
+		}
+		return out
+	}
+
+func rewriteRomanEnumerateBlocks(input string) string {
+	lines := strings.SplitAfter(input, "\n")
+	var out []string
+	changed := false
+	inProblem := false
+	var enumStack []bool
+	for _, raw := range lines {
+		line, suffix := splitRewriteLineEnding(raw)
+		trimmed := strings.TrimSpace(line)
+		if startsRewriteProblem(trimmed) {
+			inProblem = true
+			enumStack = nil
+		}
+		if inProblem {
+			if len(enumStack) == 0 && isRomanEnumerateBegin(trimmed) {
+				out = append(out, leadingWhitespace(line)+`\begin{romanlist}`+suffix)
+				enumStack = append(enumStack, true)
+				changed = true
+				continue
+			}
+			if strings.HasPrefix(trimmed, `\begin{enumerate}`) {
+				enumStack = append(enumStack, false)
+			} else if strings.HasPrefix(trimmed, `\end{enumerate}`) && len(enumStack) > 0 {
+				roman := enumStack[len(enumStack)-1]
+				enumStack = enumStack[:len(enumStack)-1]
+				if roman {
+					out = append(out, leadingWhitespace(line)+`\end{romanlist}`+suffix)
+					changed = true
+					continue
+				}
+			}
+		}
+		out = append(out, line+suffix)
+		if endsRewriteProblem(trimmed) {
+			inProblem = false
+			enumStack = nil
+		}
+	}
+	if !changed {
+		return input
+	}
+	return strings.Join(out, "")
+}
+
+func isRomanEnumerateBegin(trimmed string) bool {
+	if !strings.HasPrefix(trimmed, `\begin{enumerate}[`) || !strings.Contains(trimmed, `\roman*`) {
+		return false
+	}
+	return strings.Contains(trimmed, `（`) || strings.Contains(trimmed, `(`)
+}
+
+func leadingWhitespace(line string) string {
+	return line[:len(line)-len(strings.TrimLeftFunc(line, unicode.IsSpace))]
+}
+
+func splitNestedEnumerateLines(lines []string) ([]string, []string) {
+	for i, line := range lines {
+		if strings.HasPrefix(strings.TrimSpace(line), `\begin{enumerate}`) {
+			return lines[:i], lines[i:]
+		}
+	}
+	return lines, nil
+}
+
+func flattenNestedEnumerateItems(lines []string) []string {
+	if len(lines) < 2 {
+		return nil
+	}
+	items := parseTopLevelEnumerateItems(lines[1 : len(lines)-1])
+	var flat []string
+	for _, item := range items {
+		flat = append(flat, flattenEnumerateItem(item.lines))
+	}
+	return flat
+}
+
+func splitConditionSuffix(item string) (string, string) {
+	for _, needle := range []string{"这三个条件中任选一个", "这两个条件中任选一个", "这些条件中任选一个"} {
+		if pos := strings.Index(item, needle); pos >= 0 {
+			body := strings.TrimRight(strings.TrimSpace(item[:pos]), "，,；;")
+			return body, strings.TrimSpace(item[pos:])
+		}
+	}
+	return item, ""
+}
+
+func isPropertyListIntro(intro string) bool {
+	for _, cue := range []string{"给出两个性质", "给出下列性质", "给出以下性质", "有下列性质", "有以下性质"} {
+		if strings.Contains(intro, cue) {
+			return true
+		}
+	}
+	return false
+}
+
+func rewriteProblemFillBlankParentheses(input string) string {
+	lines := strings.SplitAfter(input, "\n")
+	var out []string
+	changed := false
+	for i := 0; i < len(lines); {
+		trimmed := strings.TrimSpace(lines[i])
+		if strings.HasPrefix(trimmed, `\begin{problem}`) {
+			end := i + 1
+			for end < len(lines) && !strings.HasPrefix(strings.TrimSpace(lines[end]), `\end{problem}`) {
+				end++
+			}
+			if end < len(lines) {
+				end++
+			}
+			block := append([]string(nil), lines[i:end]...)
+			if !blockContainsChoices(block) {
+				for j, lineWithNL := range block {
+					line, suffix := splitRewriteLineEnding(lineWithNL)
+					rewritten := rewriteFillBlankParenthesesLine(line)
+					if rewritten != line {
+						changed = true
+					}
+					block[j] = rewritten + suffix
+				}
+			}
+			out = append(out, block...)
+			i = end
+			continue
+		}
+		out = append(out, lines[i])
+		i++
+	}
+	if !changed {
+		return input
+	}
+	return strings.Join(out, "")
+}
+
+func blockContainsChoices(block []string) bool {
+	for _, line := range block {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, `\choices`) || strings.HasPrefix(trimmed, `\choiceentry`) {
+			return true
+		}
+	}
+	return false
+}
+
+func rewriteFillBlankParenthesesLine(line string) string {
+	return regexp.MustCompile(`(=[ \t　]*\\?\)?)[ \t　]*（\\quad）[.]?`).ReplaceAllString(line, `$1`+`\fillinblank{}。`)
+}
+
 func rewriteProblemFigurePlacement(input string) string {
 	lines := strings.SplitAfter(input, "\n")
 	var out []string
@@ -2149,6 +2802,177 @@ func rewriteProblemFigureBlock(block []string) ([]string, bool) {
 	}
 	out = append(out, kept[insert:]...)
 	return out, true
+}
+
+func rewriteSolutionFigurePlacement(input string) string {
+	lines := strings.SplitAfter(input, "\n")
+	var out []string
+	changed := false
+	for i := 0; i < len(lines); {
+		if end, ok := figureBlockEnd(lines, i); ok {
+			next := end
+			for next < len(lines) && isBlankLine(lines[next]) {
+				next++
+			}
+			if next < len(lines) && strings.HasPrefix(strings.TrimSpace(lines[next]), `\begin{solution}`) {
+				out = append(out, lines[next])
+				out = append(out, "\n")
+				out = append(out, lines[i:end]...)
+				if next+1 < len(lines) && !isBlankLine(lines[next+1]) {
+					out = append(out, "\n")
+				}
+				i = next + 1
+				changed = true
+				continue
+			}
+		}
+		out = append(out, lines[i])
+		i++
+	}
+	if !changed {
+		return input
+	}
+	return strings.Join(out, "")
+}
+
+func rewriteTinyConditionFigures(input string) string {
+	lines := strings.SplitAfter(input, "\n")
+	var out []string
+	inProblem := false
+	changed := false
+	for _, lineWithNL := range lines {
+		line, suffix := splitRewriteLineEnding(lineWithNL)
+		trimmed := strings.TrimSpace(line)
+		if startsRewriteProblem(trimmed) {
+			inProblem = true
+		}
+		rewritten := line
+		if inProblem && startsWithMovableFigureCommand(trimmed) {
+			rewritten = enlargeTinyFigureLine(rewritten)
+		}
+		if rewritten != line {
+			changed = true
+		}
+		out = append(out, rewritten+suffix)
+		if strings.HasPrefix(trimmed, `\end{problem}`) {
+			inProblem = false
+		}
+	}
+	if !changed {
+		return input
+	}
+	return strings.Join(out, "")
+}
+
+func enlargeTinyFigureLine(line string) string {
+	cmRe := regexp.MustCompile(`max width=([0-9]+(?:\.[0-9]+)?)cm`)
+	line = cmRe.ReplaceAllStringFunc(line, func(match string) string {
+		parts := cmRe.FindStringSubmatch(match)
+		if len(parts) != 2 {
+			return match
+		}
+		width, err := strconv.ParseFloat(parts[1], 64)
+		if err != nil || width >= 4.5 {
+			return match
+		}
+		return `max width=6.0cm`
+	})
+	linewidthRe := regexp.MustCompile(`max width=0\.([1-4])\\linewidth`)
+	line = linewidthRe.ReplaceAllString(line, `max width=0.65\linewidth`)
+	return line
+}
+
+func rewriteExamOrganizationLines(input string) string {
+	lines := strings.SplitAfter(input, "\n")
+	var out []string
+	changed := false
+	for _, lineWithNL := range lines {
+		line, suffix := splitRewriteLineEnding(lineWithNL)
+		if isRewriteExamOrganizationLine(strings.TrimSpace(line)) {
+			changed = true
+			continue
+		}
+		out = append(out, line+suffix)
+	}
+	if !changed {
+		return input
+	}
+	return strings.Join(out, "")
+}
+
+func isRewriteExamOrganizationLine(trimmed string) bool {
+	if trimmed == "" || strings.HasPrefix(trimmed, "%") {
+		return false
+	}
+	switch {
+	case strings.HasPrefix(trimmed, `\additionalproblemsection`),
+		strings.HasPrefix(trimmed, `\referenceproblemsection`),
+		strings.HasPrefix(trimmed, `\optionalproblemsection`):
+		return true
+	case strings.HasPrefix(trimmed, `\section{选作题}`),
+		strings.HasPrefix(trimmed, `\section{选考题}`),
+		strings.HasPrefix(trimmed, `\section{附加题}`),
+		strings.HasPrefix(trimmed, `\section{参考题}`),
+		strings.HasPrefix(trimmed, `\section*{选作题}`),
+		strings.HasPrefix(trimmed, `\section*{选考题}`),
+		strings.HasPrefix(trimmed, `\section*{附加题}`),
+		strings.HasPrefix(trimmed, `\section*{参考题}`):
+		return true
+	case strings.HasPrefix(trimmed, `\subsection*{`) &&
+		(strings.Contains(trimmed, "必考题") || strings.Contains(trimmed, "选考题") ||
+			strings.Contains(trimmed, "选作题") || strings.Contains(trimmed, "附加题") ||
+			strings.Contains(trimmed, "参考题")):
+		return true
+	case strings.HasPrefix(trimmed, `\noindent\textbf{【选修`),
+		strings.HasPrefix(trimmed, `\noindent\textbf{A. 【选修`),
+		strings.HasPrefix(trimmed, `\noindent\textbf{B. 【选修`),
+		strings.HasPrefix(trimmed, `\noindent\textbf{C. 【选修`),
+		strings.HasPrefix(trimmed, `\noindent\textbf{D. 【选修`):
+		return true
+	case strings.Contains(trimmed, "请考生") && (strings.Contains(trimmed, "任选") || strings.Contains(trimmed, "选做")):
+		return true
+	case strings.Contains(trimmed, "任选一题") || strings.Contains(trimmed, "选作一题") ||
+		strings.Contains(trimmed, "多做") && strings.Contains(trimmed, "计分"):
+		return true
+	default:
+		return false
+	}
+}
+
+func rewriteEnvironmentSpacing(input string) string {
+	lines := strings.SplitAfter(input, "\n")
+	var out []string
+	changed := false
+	for i := 0; i < len(lines); i++ {
+		out = append(out, lines[i])
+		if !isTopLevelEnvironmentEnd(strings.TrimSpace(lines[i])) {
+			continue
+		}
+		if i+1 >= len(lines) || isBlankLine(lines[i+1]) || !isTopLevelEnvironmentBegin(strings.TrimSpace(lines[i+1])) {
+			continue
+		}
+		out = append(out, "\n")
+		changed = true
+	}
+	if !changed {
+		return input
+	}
+	return strings.Join(out, "")
+}
+
+func isTopLevelEnvironmentEnd(trimmed string) bool {
+	switch trimmed {
+	case `\end{problem}`, `\end{answer}`, `\end{solution}`:
+		return true
+	default:
+		return false
+	}
+}
+
+func isTopLevelEnvironmentBegin(trimmed string) bool {
+	return strings.HasPrefix(trimmed, `\begin{problem}`) ||
+		strings.HasPrefix(trimmed, `\begin{answer}`) ||
+		strings.HasPrefix(trimmed, `\begin{solution}`)
 }
 
 func isProblemStructuralLine(line string) bool {
