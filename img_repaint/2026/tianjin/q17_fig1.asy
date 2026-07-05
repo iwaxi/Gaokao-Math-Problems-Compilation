@@ -1,41 +1,53 @@
+// Source PDF: source/普通高考/2026/2026天津.pdf
+// Page: 3
+// PDF embedded bitmap attempt: succeeded; extracted complete figure at tmp/pdf_extract/2026_tianjin/2026_tianjin-003.png
+// Grid evidence: tmp/redraw_grid/2026_tianjin/page-3-grid100.png, tmp/redraw_grid/2026_tianjin/page-3-grid50.png
+// Page crop evidence: tmp/redraw_crops/2026_tianjin/q17_orig_v2.png; coarse page crop box x1=60,y1=130,x2=270,y2=340 on the no-grid page
+// Elements: cuboid ABCD-A1B1C1D1; marked points E on A1D1 and F on C1C; hidden diagonals and back edges.
+// Relations: AB=2, AD=4, AA1=3; A1E:ED1=3:1; C1F:FC=1:2; A, B, C, D and A1, B1, C1, D1 are cuboid vertices; E and F lie on their respective edges.
+// solid segments: A--B, B--C, C--C1, C1--D1, D1--A1, A1--B1, B1--C1, A--A1, B--B1
+// dashed segments: A--D, D--C, D--D1, A--E, E--C, E--F
+// View semantics: a hand-tuned 2D line drawing that matches the source bitmap's
+// upright front face, right-receding depth, and visible/hidden-edge ordering.
+// Label avoidance: keep E near the upper left back edge and F on the right edge,
+// with labels offset away from dashed diagonals and the top front edge.
+
 import three;
 
-size3(5.2cm,4.6cm,4.2cm);
-currentprojection = perspective(4,3,2);
-pen solid = linewidth(0.8);
-pen hidden = dashed + linewidth(0.8);
+size(13.8cm, 15.1cm);
+currentprojection = orthographic(0, 0, 1, up=Z, center=true);
+defaultpen(linewidth(0.9bp));
 
-// 坐标建模采用示意图常用比例：A=(0,0,0), B=(1.55,0,0), D=(0,1,0), A1=(0,0,1.68).
-// E 在 A1D1 上且 A1E = 3 ED1，所以 E = 3/4 A1 + 1/4 D1.
-// F 在 C1C 上且 2 C1F = FC，所以 F = 1/3 C1 + 2/3 C.
-triple A=(0,0,0), B=(1.55,0,0), D=(0,1.0,0), C=(1.55,1.0,0);
-triple A1=(0,0,1.68), B1=(1.55,0,1.68), D1=(0,1.0,1.68), C1=(1.55,1.0,1.68);
-triple E=interp(A1,D1,0.75);
-triple F=interp(C1,C,1/3);
+triple guard = (0, 0, 0);
+pen s = linewidth(1.0bp);
+pen h = dashed + linewidth(1.0bp);
+pen lp = fontsize(7pt);
 
-// 可见外框。
-draw(A--B--B1--A1--cycle, solid);
-draw(D--C--C1--D1--cycle, solid);
-draw(B--C, solid);
-draw(A1--D1, solid);
-draw(B1--C1, solid);
+// Front / back face vertices in screen coordinates.
+draw((0.55, 0.10)--(4.00, 0.10), s);          // A--B
+draw((4.00, 0.10)--(5.05, 1.20), s);          // B--C
+draw((5.05, 1.20)--(5.05, 5.25), s);          // C--C1
+draw((5.05, 5.25)--(3.35, 5.25), s);          // C1--D1
+draw((3.35, 5.25)--(0.55, 4.35), s);          // D1--A1
+draw((0.55, 4.35)--(3.70, 4.35), s);          // A1--B1
+draw((3.70, 4.35)--(5.05, 5.25), s);          // B1--C1
+draw((0.55, 0.10)--(0.55, 4.35), s);          // A--A1
+draw((3.70, 0.10)--(3.70, 4.35), s);          // B--B1
 
-// 隐边与题设辅助线。
-draw(A--D, hidden);
-draw(D--D1, hidden);
-draw(D--B1, hidden);
-draw(A--E, hidden);
-draw(E--C, hidden);
-draw(E--F, hidden);
-draw(D--C, hidden);
+draw((0.55, 0.10)--(2.00, 1.20), h);          // A--D
+draw((2.00, 1.20)--(5.05, 1.20), h);          // D--C
+draw((2.00, 1.20)--(2.00, 5.25), h);          // D--D1
+draw((0.55, 0.10)--(1.30, 4.65), h);          // A--E
+draw((1.30, 4.65)--(5.05, 1.20), h);          // E--C
+draw((1.30, 4.65)--(5.05, 3.65), h);          // E--F
 
-label("$A$", A, SW);
-label("$B$", B, S);
-label("$C$", C, SE);
-label("$D$", D, S);
-label("$A_1$", A1, W);
-label("$B_1$", B1, E);
-label("$C_1$", C1, NE);
-label("$D_1$", D1, N);
-label("$E$", E, NW);
-label("$F$", F, E);
+label("$A$", (0.55, 0.10), SW, lp);
+label("$B$", (3.70, 0.10), S, lp);
+label("$C$", (5.05, 1.20), E, lp);
+label("$D$", (2.00, 1.20), S, lp);
+label("$A_1$", (0.55, 4.35), W, lp);
+label("$B_1$", (3.70, 4.35), SE, lp);
+label("$C_1$", (5.05, 5.25), NE, lp);
+label("$D_1$", (2.00, 5.25), N, lp);
+label("$E$", (1.30, 4.65), NW, lp);
+label("$F$", (5.05, 3.65), E, lp);

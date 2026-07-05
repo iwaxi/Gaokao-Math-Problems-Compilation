@@ -1,8 +1,11 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSolidRejectsTwoDimensionalProjection(t *testing.T) {
@@ -19,6 +22,7 @@ draw(A--B--C);
 		"solid_missing_three_import",
 		"solid_missing_triple_coordinates",
 		"solid_uses_pair_coordinates",
+		"solid_missing_projection",
 	}
 	assertCategories(t, got, want)
 }
@@ -85,6 +89,123 @@ func TestParseManifestLine(t *testing.T) {
 	}
 }
 
+func TestHarnessRejectsMissingMirroredOutputs(t *testing.T) {
+	withTempCWD(t)
+	writeTestFile(t, "img_repaint/2026/sample/q1_fig1.tex", `\begin{tikzpicture}
+\draw (0,0)--(1,0);
+\end{tikzpicture}
+`)
+	writeTestFile(t, "tmp/manifest.tsv", "img_repaint/2026/sample/q1_fig1.tex\tplane\n")
+
+	err := runRepaintHarness([]string{"-manifest", "tmp/manifest.tsv"})
+	if err == nil {
+		t.Fatalf("runRepaintHarness returned nil, want missing output error")
+	}
+}
+
+func TestHarnessAcceptsFreshMirroredOutputs(t *testing.T) {
+	withTempCWD(t)
+	writeTestFile(t, "img_repaint/2026/sample/q1_fig1.tex", `\begin{tikzpicture}
+\draw (0,0)--(1,0);
+\end{tikzpicture}
+`)
+	writeTestFile(t, "img_repaint_pdf/2026/sample/q1_fig1.pdf", "%PDF-1.7\n")
+	writeTestFile(t, "img_comparison/2026/sample/q1_fig1.pdf", "%PDF-1.7\n")
+	writeTestFile(t, "tmp/manifest.tsv", "img_repaint/2026/sample/q1_fig1.tex\tplane\n")
+
+	if err := runRepaintHarness([]string{"-manifest", "tmp/manifest.tsv"}); err != nil {
+		t.Fatalf("runRepaintHarness returned error: %v", err)
+	}
+}
+
+func TestHarnessRejectsUnexpectedManifestCount(t *testing.T) {
+	withTempCWD(t)
+	writeTestFile(t, "img_repaint/2026/sample/q1_fig1.tex", `\begin{tikzpicture}
+\draw (0,0)--(1,0);
+\end{tikzpicture}
+`)
+	writeTestFile(t, "img_repaint_pdf/2026/sample/q1_fig1.pdf", "%PDF-1.7\n")
+	writeTestFile(t, "img_comparison/2026/sample/q1_fig1.pdf", "%PDF-1.7\n")
+	writeTestFile(t, "tmp/manifest.tsv", "img_repaint/2026/sample/q1_fig1.tex\tplane\n")
+
+	err := runRepaintHarness([]string{"-manifest", "tmp/manifest.tsv", "-expect-count", "2"})
+	if err == nil {
+		t.Fatalf("runRepaintHarness returned nil, want manifest count mismatch")
+	}
+}
+
+func TestHarnessRejectsDuplicateManifestEntries(t *testing.T) {
+	withTempCWD(t)
+	writeTestFile(t, "img_repaint/2026/sample/q1_fig1.tex", `\begin{tikzpicture}
+\draw (0,0)--(1,0);
+\end{tikzpicture}
+`)
+	writeTestFile(t, "tmp/manifest.tsv", strings.Join([]string{
+		"img_repaint/2026/sample/q1_fig1.tex\tplane",
+		"img_repaint/2026/sample/q1_fig1.tex\tplane",
+		"",
+	}, "\n"))
+
+	err := runRepaintHarness([]string{"-manifest", "tmp/manifest.tsv"})
+	if err == nil || !strings.Contains(err.Error(), "duplicate manifest path") {
+		t.Fatalf("runRepaintHarness error = %v, want duplicate manifest path", err)
+	}
+}
+
+func TestHarnessRejectsManifestPathOutsideRepaintTree(t *testing.T) {
+	withTempCWD(t)
+	writeTestFile(t, "tmp/not_repaint.tex", `\begin{tikzpicture}
+\draw (0,0)--(1,0);
+\end{tikzpicture}
+`)
+	writeTestFile(t, "tmp/manifest.tsv", "tmp/not_repaint.tex\tplane\n")
+
+	err := runRepaintHarness([]string{"-manifest", "tmp/manifest.tsv"})
+	if err == nil {
+		t.Fatalf("runRepaintHarness returned nil, want source path boundary error")
+	}
+}
+
+func TestHarnessRejectsBuildArtifactsInOutputDirs(t *testing.T) {
+	withTempCWD(t)
+	writeTestFile(t, "img_repaint/2026/sample/q1_fig1.tex", `\begin{tikzpicture}
+\draw (0,0)--(1,0);
+\end{tikzpicture}
+`)
+	writeTestFile(t, "img_repaint_pdf/2026/sample/q1_fig1.pdf", "%PDF-1.7\n")
+	writeTestFile(t, "img_repaint_pdf/2026/sample/q1_fig1.aux", "\\relax\n")
+	writeTestFile(t, "img_comparison/2026/sample/q1_fig1.pdf", "%PDF-1.7\n")
+	writeTestFile(t, "tmp/manifest.tsv", "img_repaint/2026/sample/q1_fig1.tex\tplane\n")
+
+	err := runRepaintHarness([]string{"-manifest", "tmp/manifest.tsv"})
+	if err == nil {
+		t.Fatalf("runRepaintHarness returned nil, want build artifact error")
+	}
+}
+
+func TestHarnessRejectsStaleMirroredOutputs(t *testing.T) {
+	withTempCWD(t)
+	writeTestFile(t, "img_repaint/2026/sample/q1_fig1.tex", `\begin{tikzpicture}
+\draw (0,0)--(1,0);
+\end{tikzpicture}
+`)
+	writeTestFile(t, "img_repaint_pdf/2026/sample/q1_fig1.pdf", "%PDF-1.7\n")
+	writeTestFile(t, "img_comparison/2026/sample/q1_fig1.pdf", "%PDF-1.7\n")
+	old := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes("img_repaint_pdf/2026/sample/q1_fig1.pdf", old, old); err != nil {
+		t.Fatalf("Chtimes pdf: %v", err)
+	}
+	if err := os.Chtimes("img_comparison/2026/sample/q1_fig1.pdf", old, old); err != nil {
+		t.Fatalf("Chtimes comparison: %v", err)
+	}
+	writeTestFile(t, "tmp/manifest.tsv", "img_repaint/2026/sample/q1_fig1.tex\tplane\n")
+
+	err := runRepaintHarness([]string{"-manifest", "tmp/manifest.tsv"})
+	if err == nil {
+		t.Fatalf("runRepaintHarness returned nil, want stale output error")
+	}
+}
+
 func hitCategories(hits []repaintHit) []string {
 	categories := make([]string, 0, len(hits))
 	for _, hit := range hits {
@@ -97,5 +218,33 @@ func assertCategories(t *testing.T, got, want []string) {
 	t.Helper()
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("categories = %#v, want %#v", got, want)
+	}
+}
+
+func withTempCWD(t *testing.T) string {
+	t.Helper()
+	old, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("Getwd: %v", err)
+	}
+	dir := t.TempDir()
+	if err := os.Chdir(dir); err != nil {
+		t.Fatalf("Chdir temp: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(old); err != nil {
+			t.Fatalf("restore cwd: %v", err)
+		}
+	})
+	return dir
+}
+
+func writeTestFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("MkdirAll %s: %v", path, err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatalf("WriteFile %s: %v", path, err)
 	}
 }
