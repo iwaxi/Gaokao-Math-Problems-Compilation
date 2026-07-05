@@ -221,12 +221,21 @@ func TestRewriteOldTrigSymbols(t *testing.T) {
 		{`\mathrm{ctg}A+\text{arctg}x`, `\cot A+\arctan x`},
 		{`tgA+ctgB+arctg x`, `\tan A+\cot B+\arctan x`},
 		{`igA+cigB+arcig x`, `\tan A+\cot B+\arctan x`},
+		{`\tanh u+\coth v`, `\tanh u+\coth v`},
 	}
 	for _, tt := range tests {
 		got := rewriteOldTrigSymbols(tt.line)
 		if got != tt.want {
 			t.Fatalf("rewriteOldTrigSymbols(%q) = %q, want %q", tt.line, got, tt.want)
 		}
+	}
+}
+
+func TestRewriteUnderlineFillBlanks(t *testing.T) {
+	got := rewriteUnderlineFillBlanks(`答案是 \underline{\qquad}，长度为 \underline{\hspace{2cm}}.`)
+	want := `答案是 \fillinblank{}，长度为 \fillinblank{}.`
+	if got != want {
+		t.Fatalf("rewriteUnderlineFillBlanks = %q, want %q", got, want)
 	}
 }
 
@@ -269,6 +278,23 @@ func TestRewriteTextCommaBeforeNextMathSegment(t *testing.T) {
 	}
 }
 
+func TestRewriteTextCommaSkipsLatexOptionsAndPaths(t *testing.T) {
+	oldPunctuation := enablePunctuation
+	defer func() { enablePunctuation = oldPunctuation }()
+	enablePunctuation = true
+
+	tests := []string{
+		`\begin{enumerate}[label=（\arabic*）,leftmargin=*]`,
+		`\includegraphics[page=1,pagebox=mediabox]{source/普通高考/2000/2000全国新课程理(江西,山西,天津).pdf}`,
+	}
+	for _, line := range tests {
+		mode := mathNone
+		if got := rewriteLineOutsideMath(line, &mode, false, false); got != line {
+			t.Fatalf("rewriteLineOutsideMath(%q) = %q, want unchanged", line, got)
+		}
+	}
+}
+
 func TestRewriteBareNegativeNumber(t *testing.T) {
 	oldNegative := enableNegativeNumbers
 	defer func() { enableNegativeNumbers = oldNegative }()
@@ -292,6 +318,18 @@ func TestRewriteBareNegativeNumberSkipsMathAndExpressions(t *testing.T) {
 	want := `\(x=-26\)，2020-2021 年，\(A(-1,2)\).`
 	if got != want {
 		t.Fatalf("rewriteLineOutsideMath negative protections = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteBareNegativeNumberSkipsZihao(t *testing.T) {
+	oldNegative := enableNegativeNumbers
+	defer func() { enableNegativeNumbers = oldNegative }()
+	enableNegativeNumbers = true
+
+	mode := mathNone
+	line := `\bfseries\zihao{-4}参考题`
+	if got := rewriteLineOutsideMath(line, &mode, false, false); got != line {
+		t.Fatalf("rewriteLineOutsideMath zihao = %q, want unchanged", got)
 	}
 }
 

@@ -51,6 +51,7 @@ var enableTrig bool
 var enablePunctuation bool
 var enableQuadrantFill bool
 var enableNegativeNumbers bool
+var enableFillBlanks bool
 
 func main() {
 	root := flag.String("root", "content", "content root or a single TeX file")
@@ -62,6 +63,7 @@ func main() {
 	punctuation := flag.Bool("punct", true, "rewrite Chinese prose punctuation outside math mode")
 	quadrantFill := flag.Bool("quadrant-fill", true, "rewrite quadrant fill blanks into 第\\fillinblank{}象限")
 	negativeNumbers := flag.Bool("negative-numbers", true, "rewrite bare negative numbers outside math mode")
+	fillBlanks := flag.Bool("fill-blanks", true, "rewrite underline blanks to \\fillinblank{}")
 	maxPrint := flag.Int("max", 120, "maximum changes to print")
 	flag.Parse()
 	enableTitles = *titles
@@ -71,6 +73,7 @@ func main() {
 	enablePunctuation = *punctuation
 	enableQuadrantFill = *quadrantFill
 	enableNegativeNumbers = *negativeNumbers
+	enableFillBlanks = *fillBlanks
 
 	files, err := collectRewriteFiles(*root)
 	if err != nil {
@@ -191,6 +194,9 @@ func rewriteFile(path string, input string) (string, []rewriteChange) {
 
 		inCustomDisplay := customDisplayDepth > 0 || containsExamDisplayCommand(line)
 		rewritten := line
+		if enableFillBlanks {
+			rewritten = rewriteUnderlineFillBlanks(rewritten)
+		}
 		if enableTrig {
 			rewritten = rewriteOldTrigSymbols(rewritten)
 		}
@@ -443,6 +449,12 @@ func spaceCommandBeforeLetterArg(line string, command string) string {
 	var out strings.Builder
 	for i := 0; i < len(line); {
 		if strings.HasPrefix(line[i:], command) {
+			if (command == `\tan` || command == `\cot`) &&
+				i+len(command) < len(line) && line[i+len(command)] == 'h' {
+				out.WriteString(command)
+				i += len(command)
+				continue
+			}
 			out.WriteString(command)
 			i += len(command)
 			if i < len(line) && isASCIIAlpha(line[i]) {
@@ -454,6 +466,12 @@ func spaceCommandBeforeLetterArg(line string, command string) string {
 		i++
 	}
 	return out.String()
+}
+
+func rewriteUnderlineFillBlanks(line string) string {
+	line = regexp.MustCompile(`\\underline\{\\qquad\}`).ReplaceAllString(line, `\fillinblank{}`)
+	line = regexp.MustCompile(`\\underline\{\\hspace\{[^{}]*\}\}`).ReplaceAllString(line, `\fillinblank{}`)
+	return line
 }
 
 func rewriteShanghaiChapter(line string) string {
@@ -629,6 +647,9 @@ func splitAtComment(s string) (string, string) {
 func shouldRewriteTextComma(prior string, after string) bool {
 	trimmedPrior := strings.TrimRightFunc(prior, unicode.IsSpace)
 	trimmedAfter := strings.TrimLeftFunc(after, unicode.IsSpace)
+	if inLatexOptionList(trimmedPrior) || inLikelyFilePathArgument(trimmedPrior) {
+		return false
+	}
 	if trimmedAfter == "" {
 		return strings.HasSuffix(trimmedPrior, `\)`) || isHan(prevLastRune(trimmedPrior)) || isCJKPunctuation(prevLastRune(trimmedPrior))
 	}
@@ -652,6 +673,26 @@ func shouldRewriteTextComma(prior string, after string) bool {
 	return isChinesePunctuationContext(prev, next) || containsHan(lastRunes(prior, 10)) || containsHan(firstRunes(after, 10))
 }
 
+func inLatexOptionList(prior string) bool {
+	open := strings.LastIndex(prior, "[")
+	close := strings.LastIndex(prior, "]")
+	if open < 0 || open < close {
+		return false
+	}
+	optionPrefix := prior[open+1:]
+	return strings.Contains(optionPrefix, "=")
+}
+
+func inLikelyFilePathArgument(prior string) bool {
+	open := strings.LastIndex(prior, "{")
+	close := strings.LastIndex(prior, "}")
+	if open < 0 || open < close {
+		return false
+	}
+	argPrefix := prior[open+1:]
+	return strings.Contains(argPrefix, "/") || strings.Contains(argPrefix, `\jobname`)
+}
+
 func readBareNegativeNumber(s string) (string, int, bool) {
 	if len(s) < 2 || s[0] != '-' || !isASCIIDigit(s[1]) {
 		return "", 0, false
@@ -670,6 +711,9 @@ func readBareNegativeNumber(s string) (string, int, bool) {
 }
 
 func canRewriteBareNegativeNumber(prior string, after string) bool {
+	if strings.HasSuffix(strings.TrimRightFunc(prior, unicode.IsSpace), `\zihao{`) {
+		return false
+	}
 	prev := beforeNonSpace(prior)
 	if isASCIIWordRune(prev) || unicode.IsDigit(prev) || prev == '_' || prev == '/' || prev == '\\' {
 		return false
