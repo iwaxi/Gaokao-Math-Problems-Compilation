@@ -153,6 +153,7 @@ func scanFile(path string, hits *[]hit) error {
 	problemFigures := problemFigureState{}
 	currentSection := ""
 	fillblankProblem := fillblankProblemState{}
+	solutionPrevBlank := true
 	for i, line := range lines {
 		lineNo := i + 1
 		trimmed := strings.TrimSpace(line)
@@ -164,6 +165,7 @@ func scanFile(path string, hits *[]hit) error {
 			textMode = mathNone
 			problemFigures = problemFigureState{}
 			fillblankProblem = fillblankProblemState{}
+			solutionPrevBlank = true
 			currentSection = ""
 			if strings.HasPrefix(trimmed, `\section`) {
 				if name, ok := sectionName(trimmed); ok {
@@ -190,6 +192,21 @@ func scanFile(path string, hits *[]hit) error {
 		}
 		if containsExamOrganizationLine(trimmed) {
 			addHit(hits, "exam_organization_line", path, lineNo, trimmed)
+		}
+		if strings.HasPrefix(trimmed, `\begin{optionlist}`) || strings.HasPrefix(trimmed, `\end{optionlist}`) {
+			addHit(hits, "optionlist_environment", path, lineNo, trimmed)
+		}
+		if strings.HasPrefix(trimmed, `\begin{romanlist}`) || strings.HasPrefix(trimmed, `\end{romanlist}`) {
+			addHit(hits, "romanlist_environment", path, lineNo, trimmed)
+		}
+		if isInlineTexDrawingEnvironmentLine(trimmed) {
+			addHit(hits, "inline_tex_drawing_environment", path, lineNo, trimmed)
+		}
+		if containsOptionalItemLabel(line) {
+			addHit(hits, "optional_item_label", path, lineNo, trimmed)
+		}
+		if containsManualEnumerateItemLabel(line) {
+			addHit(hits, "manual_enumerate_item_label", path, lineNo, trimmed)
 		}
 
 		if containsExamSourceNote(line) {
@@ -284,14 +301,23 @@ func scanFile(path string, hits *[]hit) error {
 			current = zoneSolution
 			textMode = mathNone
 			problemFigures = problemFigureState{}
+			solutionPrevBlank = true
 		}
 		if strings.Contains(line, `\begin{solution}`) {
 			current = zoneSolution
 			textMode = mathNone
 			problemFigures = problemFigureState{}
+			solutionPrevBlank = true
 		}
 		if current == zoneSolution {
+			if !solutionPrevBlank && startsSolutionSubquestionParagraph(line) {
+				addHit(hits, "solution_subquestion_missing_paragraph", path, lineNo, line)
+			}
+			if containsInlineSolutionSubquestionMissingParagraph(line) {
+				addHit(hits, "solution_subquestion_missing_paragraph", path, lineNo, line)
+			}
 			scanSolution(path, lineNo, line, hits, &latinMode, &textMode)
+			solutionPrevBlank = isSolutionParagraphBoundaryLine(line)
 		}
 	}
 	return nil
@@ -536,6 +562,9 @@ func scanStem(path string, lineNo int, stem string, fullLine string, hits *[]hit
 	if !layoutLine && containsTextHalfwidthPunctOutsideMath(stem, textMode) {
 		addHit(hits, "text_halfwidth_punct", path, lineNo, fullLine)
 	}
+	if !layoutLine && containsChineseFullStopOutsideMath(stem, textMode) {
+		addHit(hits, "chinese_full_stop", path, lineNo, fullLine)
+	}
 	if containsQuadrantFillLayout(stem) {
 		addHit(hits, "quadrant_fill_layout", path, lineNo, fullLine)
 	}
@@ -613,6 +642,10 @@ func scanAnswer(path string, lineNo int, line string, hits *[]hit) {
 		addHit(hits, "number_unit_without_space_answer", path, lineNo, line)
 	}
 	mode := mathNone
+	if containsChineseFullStopOutsideMath(line, &mode) {
+		addHit(hits, "chinese_full_stop_answer", path, lineNo, line)
+	}
+	mode = mathNone
 	if containsBareNegativeNumberOutsideMath(line, &mode) {
 		addHit(hits, "bare_negative_number_answer", path, lineNo, line)
 	}
@@ -629,6 +662,9 @@ func scanChoice(path string, lineNo int, line string, hits *[]hit, textMode *mat
 	}
 	if !layoutLine && containsTextHalfwidthPunctOutsideMath(line, textMode) {
 		addHit(hits, "text_halfwidth_punct_choice", path, lineNo, line)
+	}
+	if !layoutLine && containsChineseFullStopOutsideMath(line, textMode) {
+		addHit(hits, "chinese_full_stop_choice", path, lineNo, line)
 	}
 	if !layoutLine && containsBareNegativeNumberOutsideMath(line, textMode) {
 		addHit(hits, "bare_negative_number_choice", path, lineNo, line)
@@ -658,6 +694,9 @@ func scanSolution(path string, lineNo int, line string, hits *[]hit, mode *mathM
 	if !layoutLine && containsTextHalfwidthPunctOutsideMath(line, textMode) {
 		addHit(hits, "text_halfwidth_punct_solution", path, lineNo, line)
 	}
+	if !layoutLine && containsChineseFullStopOutsideMath(line, textMode) {
+		addHit(hits, "chinese_full_stop_solution", path, lineNo, line)
+	}
 	if containsQuadrantFillLayout(line) {
 		addHit(hits, "quadrant_fill_layout_solution", path, lineNo, line)
 	}
@@ -682,6 +721,28 @@ func scanSolution(path string, lineNo int, line string, hits *[]hit, mode *mathM
 	} else {
 		scanNakedLatinMath(path, lineNo, line, line, hits, mode)
 	}
+}
+
+var solutionSubquestionLineRe = regexp.MustCompile(`^(?:\\qquad|\\quad|[ \t　])*(?:（[2-9][0-9]*）|\([2-9][0-9]*\)|[2-9][0-9]*[）)])\S`)
+var inlineSolutionSubquestionRe = regexp.MustCompile(`(?:^|[^0-9])[。.;；!?？！][ \t　]*(?:（[2-9][0-9]*）|\([2-9][0-9]*\)|[2-9][0-9]*[）)])\S`)
+
+func startsSolutionSubquestionParagraph(line string) bool {
+	head, _ := splitAtComment(line)
+	return solutionSubquestionLineRe.MatchString(strings.TrimSpace(head))
+}
+
+func containsInlineSolutionSubquestionMissingParagraph(line string) bool {
+	head, _ := splitAtComment(line)
+	plain := stripInlineMath(head)
+	return inlineSolutionSubquestionRe.MatchString(plain)
+}
+
+func isSolutionParagraphBoundaryLine(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	return trimmed == "" ||
+		strings.HasPrefix(trimmed, `\begin{solution}`) ||
+		strings.HasPrefix(trimmed, `\solution{`) ||
+		strings.HasPrefix(trimmed, `\end{solution}`)
 }
 
 func advanceMathMode(line string, mode *mathMode) {
@@ -733,6 +794,14 @@ func containsTextHalfwidthPunctOutsideMath(line string, mode *mathMode) bool {
 		}
 	})
 	return found
+}
+
+func containsChineseFullStopOutsideMath(line string, mode *mathMode) bool {
+	if isLayoutCommandLine(line) {
+		return false
+	}
+	advanceMathMode(line, mode)
+	return textSegmentHasChineseFullStop(stripLineComment(line))
 }
 
 func containsBareNegativeNumberOutsideMath(line string, mode *mathMode) bool {
@@ -852,6 +921,25 @@ func textSegmentHasBareNegativeNumber(segment string, prior string) bool {
 		}
 		r, size := utf8.DecodeRuneInString(segment[i:])
 		out.WriteRune(r)
+		i += size
+	}
+	return false
+}
+
+func textSegmentHasChineseFullStop(segment string) bool {
+	for i := 0; i < len(segment); {
+		if segment[i] == '%' && !isEscaped(segment, i) {
+			return false
+		}
+		if segment[i] == '\\' {
+			size := texCommandSize(segment[i:])
+			i += size
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(segment[i:])
+		if r == '。' {
+			return true
+		}
 		i += size
 	}
 	return false
@@ -1410,6 +1498,24 @@ func readSignedDecimal(s string) (int, bool) {
 
 func isOldProblemCommandLine(trimmed string) bool {
 	return trimmed == `\problem`
+}
+
+func isInlineTexDrawingEnvironmentLine(trimmed string) bool {
+	for _, env := range []string{
+		"tikzpicture",
+		"axis",
+		"pgfpicture",
+		"picture",
+		"pspicture",
+		"asy",
+		"asymptote",
+		"tikzcd",
+	} {
+		if strings.HasPrefix(trimmed, `\begin{`+env+`}`) || strings.HasPrefix(trimmed, `\begin{`+env+`}[`) {
+			return true
+		}
+	}
+	return false
 }
 
 func indexCommand(s string, command string) int {
@@ -2619,6 +2725,42 @@ func isChoiceCountOrganizationLine(trimmed string) bool {
 
 func containsOptionalBracketLabel(line string) bool {
 	return len(findOptionalBracketLabels(line)) > 0
+}
+
+func containsOptionalItemLabel(line string) bool {
+	for start := 0; start < len(line); {
+		pos := strings.Index(line[start:], `\item[`)
+		if pos < 0 {
+			return false
+		}
+		abs := start + pos
+		rest := line[abs:]
+		for _, label := range []string{`A`, `B`, `C`, `D`} {
+			if strings.HasPrefix(rest, `\item[\textbf{`+label+`.}]`) {
+				return true
+			}
+		}
+		start = abs + len(`\item[`)
+	}
+	return false
+}
+
+func containsManualEnumerateItemLabel(line string) bool {
+	for _, needle := range []string{
+		`\item[(1)]`,
+		`\item[(2)]`,
+		`\item[(3)]`,
+		`\item[(4)]`,
+		`\item[(5)]`,
+		`\item[(i)]`,
+		`\item[(ii)]`,
+		`\item[(iii)]`,
+	} {
+		if strings.Contains(line, needle) {
+			return true
+		}
+	}
+	return false
 }
 
 type optionalBracketLabel struct {

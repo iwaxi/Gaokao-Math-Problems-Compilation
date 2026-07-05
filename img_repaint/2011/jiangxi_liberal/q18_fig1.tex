@@ -1,0 +1,26 @@
+\begin{tikzpicture}[x=0.95cm,y=0.95cm,baseline]
+    \coordinate (1) at (0,0);
+    \coordinate (P) at (0.65,1.05);
+    \coordinate (4) at (1.75,0.55);
+    \coordinate (2) at (0.85,1.55);
+    \coordinate (3) at (3.15,1.05);
+    \coordinate (Ap) at (1.0,2.5);
+    \coordinate (5) at (2.35,1.95);
+    \draw (1) -- (P) -- (Ap) -- cycle;
+    \draw (1) -- (4) -- (3);
+    \draw (P) -- (4);
+    \draw (Ap) -- (4);
+    \draw (Ap) -- (2);
+    \draw (Ap) -- (3);
+    \draw[dashed] (P) -- (2);
+    \draw[dashed] (2) -- (4);
+    \draw[dashed] (Ap) -- (5) -- (3);
+    \draw[dashed] (1) -- (4);
+    \node[below left] at (1) {\(A\)};
+    \node[left] at (P) {\(P\)};
+    \node[below right] at (4) {\(D\)};
+    \node[above left] at (2) {\(B\)};
+    \node[right] at (3) {\(C\)};
+    \node[above left] at (Ap) {\(A'\)};
+    \node[above] at (5) {\(E\)};
+\end{tikzpicture}

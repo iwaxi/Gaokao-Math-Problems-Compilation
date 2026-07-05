@@ -54,11 +54,12 @@ var enableNegativeNumbers bool
 var enableFillBlanks bool
 var enableUnitSpacing bool
 var onlyOptionalLabels bool
+var onlyChineseFullStops bool
 
 func main() {
 	root := flag.String("root", "content", "content root or a single TeX file")
 	write := flag.Bool("write", false, "write changes to files")
-	optionalOnly := flag.Bool("optional-labels-only", false, "rewrite only bracketed optional A/B/C/D labels")
+	optionalOnly := flag.Bool("optional-labels-only", false, "rewrite optional A/B/C/D labels or optionlist blocks into separate problems")
 	titles := flag.Bool("titles", true, "rewrite title-level normalizations")
 	labels := flag.Bool("labels", true, "rewrite subproblem labels")
 	latin := flag.Bool("latin", false, "rewrite naked Latin math tokens outside math mode")
@@ -68,6 +69,7 @@ func main() {
 	negativeNumbers := flag.Bool("negative-numbers", true, "rewrite bare negative numbers outside math mode")
 	fillBlanks := flag.Bool("fill-blanks", true, "rewrite underline blanks to \\fillinblank{}")
 	unitSpacing := flag.Bool("unit-spacing", true, "rewrite number-unit spacing inside TeX unit commands")
+	chineseFullStopsOnly := flag.Bool("chinese-full-stops-only", false, "only rewrite Chinese full stops outside math mode")
 	maxPrint := flag.Int("max", 120, "maximum changes to print")
 	flag.Parse()
 	enableTitles = *titles
@@ -80,6 +82,7 @@ func main() {
 	enableFillBlanks = *fillBlanks
 	enableUnitSpacing = *unitSpacing
 	onlyOptionalLabels = *optionalOnly
+	onlyChineseFullStops = *chineseFullStopsOnly
 
 	files, err := collectRewriteFiles(*root)
 	if err != nil {
@@ -105,7 +108,7 @@ func main() {
 			continue
 		}
 		if backupRoot == "" {
-			backupRoot = filepath.Join("content_backup", time.Now().Format("20060102_150405")+"_tex_rewrite_state")
+			backupRoot = filepath.Join("tmp", "content_backup", time.Now().Format("20060102_150405")+"_tex_rewrite_state")
 		}
 		if err := backupOriginal(file, originalBytes, backupRoot); err != nil {
 			exitRewriteErr(err)
@@ -163,7 +166,12 @@ func collectRewriteFiles(root string) ([]string, error) {
 func rewriteFile(path string, input string) (string, []rewriteChange) {
 	if onlyOptionalLabels {
 		var changes []rewriteChange
-		rewritten := recordRewriteStage(path, input, rewriteOptionalLabelBlocks, "optional_label_block", "bracketed optional labels", "optionlist labels", &changes)
+		rewritten := recordRewriteStage(path, input, rewriteOptionalLabelBlocks, "optional_label_block", "optional A/B/C/D labels", "separate problems", &changes)
+		return rewritten, changes
+	}
+	if onlyChineseFullStops {
+		var changes []rewriteChange
+		rewritten := recordRewriteStage(path, input, rewriteChineseFullStops, "chinese_full_stop", "Chinese full stop", "ASCII period", &changes)
 		return rewritten, changes
 	}
 
@@ -275,12 +283,15 @@ func rewriteFile(path string, input string) (string, []rewriteChange) {
 	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteRawChoiceBlocks, "raw_choice_block", "raw A/B/C/D option lines", `\choices option block`, &changes)
 	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteConditionEnumerateBlocks, "condition_enumerate_block", "condition list in enumerate", "condition list in circlelist", &changes)
 	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteRomanEnumerateBlocks, "roman_enumerate_block", "roman subquestion enumerate", "romanlist subquestion block", &changes)
+	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteRomanListBlocks, "romanlist_environment", "romanlist subquestion block", "enumerate subquestion block", &changes)
+	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteManualEnumerateItemLabels, "manual_enumerate_item_label", "manual enumerate item labels", "plain enumerate items", &changes)
+	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteSolutionSubquestionParagraphs, "solution_subquestion_paragraph", "adjacent solution subquestions", "blank-line separated solution subquestions", &changes)
 	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteProblemFillBlankParentheses, "fillblank_parentheses", "fill blank written as （\\quad）", `\fillinblank{}`, &changes)
 	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteMissingFillBlanksInFillblankSection, "missing_fillblank", "fillblank section problem without blank", `\fillinblank{}`, &changes)
 	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteProblemFigurePlacement, "problem_figure_placement", "condition figure before subquestions", "condition figure after subquestions", &changes)
 	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteSolutionFigurePlacement, "solution_figure_placement", "solution figure outside solution", "solution figure inside solution", &changes)
 	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteTinyConditionFigures, "tiny_condition_figure", "tiny condition figure", "larger condition figure", &changes)
-	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteOptionalLabelBlocks, "optional_label_block", "bracketed optional labels", "optionlist labels", &changes)
+	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteOptionalLabelBlocks, "optional_label_block", "optional A/B/C/D labels", "separate problems", &changes)
 	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteExamOrganizationLines, "exam_organization_line", "exam organization line", "removed exam organization line", &changes)
 	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteEnvironmentSpacing, "environment_spacing", "adjacent environments", "blank line between environments", &changes)
 	return rewrittenOutput, changes
@@ -845,6 +856,58 @@ func rewriteLineOutsideMath(line string, mode *mathMode, rewriteLabels bool, rew
 	return out.String()
 }
 
+func rewriteChineseFullStops(input string) string {
+	lines := strings.SplitAfter(input, "\n")
+	var out strings.Builder
+	for _, lineWithNL := range lines {
+		line, suffix := splitRewriteLineEnding(lineWithNL)
+		out.WriteString(rewriteChineseFullStopsTextSegment(line))
+		out.WriteString(suffix)
+	}
+	return out.String()
+}
+
+func rewriteChineseFullStopsLine(line string, mode *mathMode) string {
+	var out strings.Builder
+	for i := 0; i < len(line); {
+		if *mode != mathNone {
+			next, ok := findMathEnd(line[i:], *mode)
+			if !ok {
+				out.WriteString(line[i:])
+				return out.String()
+			}
+			out.WriteString(line[i : i+next])
+			i += next
+			*mode = mathNone
+			continue
+		}
+
+		nextMath, nextMode, openingLen := findMathStart(line[i:])
+		if nextMath == 0 {
+			if openingLen <= 0 {
+				return out.String()
+			}
+			out.WriteString(line[i : i+openingLen])
+			i += openingLen
+			*mode = nextMode
+			continue
+		}
+		if nextMath > 0 {
+			out.WriteString(rewriteChineseFullStopsTextSegment(line[i : i+nextMath]))
+			i += nextMath
+			continue
+		}
+		out.WriteString(rewriteChineseFullStopsTextSegment(line[i:]))
+		return out.String()
+	}
+	return out.String()
+}
+
+func rewriteChineseFullStopsTextSegment(segment string) string {
+	head, tail := splitAtComment(segment)
+	return strings.ReplaceAll(head, "。", ".") + tail
+}
+
 func rewriteTextSegment(segment string, prior string, rewriteLabels bool, rewriteLatin bool) string {
 	if enableQuadrantFill {
 		segment = rewriteQuadrantFillSegment(segment)
@@ -859,6 +922,11 @@ func rewriteTextSegment(segment string, prior string, rewriteLabels bool, rewrit
 			size := texCommandSize(segment[i:])
 			out.WriteString(segment[i : i+size])
 			i += size
+			continue
+		}
+		if enablePunctuation && strings.HasPrefix(segment[i:], "。") {
+			out.WriteByte('.')
+			i += len("。")
 			continue
 		}
 		if enablePunctuation && segment[i] == ',' && shouldRewriteTextComma(prior+out.String(), segment[i+1:]) {
@@ -2722,11 +2790,11 @@ func buildPropertyConditionEnumerate(items []rewriteEnumItem, flat []string) []s
 		subitems = append(subitems, item)
 	}
 	if len(subitems) > 0 {
-		out = append(out, "\n", `\begin{romanlist}`+"\n")
+		out = append(out, "\n", `\begin{enumerate}`+"\n")
 		for _, item := range subitems {
 			out = append(out, `\item `+strings.TrimSpace(item)+"\n")
 		}
-		out = append(out, `\end{romanlist}`+"\n")
+		out = append(out, `\end{enumerate}`+"\n")
 	}
 	return out
 }
@@ -2746,7 +2814,7 @@ func rewriteRomanEnumerateBlocks(input string) string {
 		}
 		if inProblem {
 			if len(enumStack) == 0 && isRomanEnumerateBegin(trimmed) {
-				out = append(out, leadingWhitespace(line)+`\begin{romanlist}`+suffix)
+				out = append(out, leadingWhitespace(line)+`\begin{enumerate}`+suffix)
 				enumStack = append(enumStack, true)
 				changed = true
 				continue
@@ -2757,7 +2825,7 @@ func rewriteRomanEnumerateBlocks(input string) string {
 				roman := enumStack[len(enumStack)-1]
 				enumStack = enumStack[:len(enumStack)-1]
 				if roman {
-					out = append(out, leadingWhitespace(line)+`\end{romanlist}`+suffix)
+					out = append(out, leadingWhitespace(line)+`\end{enumerate}`+suffix)
 					changed = true
 					continue
 				}
@@ -2780,6 +2848,126 @@ func isRomanEnumerateBegin(trimmed string) bool {
 		return false
 	}
 	return strings.Contains(trimmed, `（`) || strings.Contains(trimmed, `(`)
+}
+
+func rewriteRomanListBlocks(input string) string {
+	replacer := strings.NewReplacer(
+		`\begin{romanlist}`, `\begin{enumerate}`,
+		`\end{romanlist}`, `\end{enumerate}`,
+	)
+	return replacer.Replace(input)
+}
+
+func rewriteManualEnumerateItemLabels(input string) string {
+	replacer := strings.NewReplacer(
+		`\item[(1)]`, `\item`,
+		`\item[(2)]`, `\item`,
+		`\item[(3)]`, `\item`,
+		`\item[(4)]`, `\item`,
+		`\item[(5)]`, `\item`,
+		`\item[(i)]`, `\item`,
+		`\item[(ii)]`, `\item`,
+		`\item[(iii)]`, `\item`,
+	)
+	return replacer.Replace(input)
+}
+
+func rewriteSolutionSubquestionParagraphs(input string) string {
+	lines := strings.SplitAfter(input, "\n")
+	var out []string
+	changed := false
+	inSolution := false
+	prevBlank := true
+	for _, lineWithNL := range lines {
+		line, suffix := splitRewriteLineEnding(lineWithNL)
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, `\begin{solution}`) || strings.HasPrefix(trimmed, `\solution{`) {
+			inSolution = true
+			prevBlank = true
+			out = append(out, line+suffix)
+			continue
+		}
+		if !inSolution {
+			out = append(out, line+suffix)
+			continue
+		}
+		if strings.HasPrefix(trimmed, `\end{solution}`) {
+			out = append(out, line+suffix)
+			inSolution = false
+			prevBlank = true
+			continue
+		}
+		pieces := splitSolutionSubquestionLine(line)
+		for idx, piece := range pieces {
+			if idx > 0 {
+				if len(out) > 0 && !isBlankLine(out[len(out)-1]) {
+					out = append(out, "\n")
+					changed = true
+				}
+			} else if !prevBlank && startsRewriteSolutionSubquestionParagraph(piece) {
+				out = append(out, "\n")
+				changed = true
+			}
+			pieceSuffix := suffix
+			if idx < len(pieces)-1 {
+				pieceSuffix = "\n"
+			}
+			out = append(out, piece+pieceSuffix)
+			prevBlank = strings.TrimSpace(piece) == ""
+		}
+	}
+	if !changed {
+		return input
+	}
+	return strings.Join(out, "")
+}
+
+func splitSolutionSubquestionLine(line string) []string {
+	var starts []int
+	scanOutsideMathRanges(line, func(start int, end int) {
+		for i := start; i < end; {
+			num, size, ok := readOrderedListMarker(line[i:end])
+			if ok {
+				before := line[:i]
+				after := strings.TrimSpace(line[i+size:])
+				if num > 1 && strings.TrimSpace(before) != "" && after != "" && isSolutionSubquestionSplitBoundary(beforeNonSpace(before)) {
+					starts = append(starts, i)
+				}
+				i += size
+				continue
+			}
+			_, runeSize := utf8.DecodeRuneInString(line[i:end])
+			i += runeSize
+		}
+	})
+	if len(starts) == 0 {
+		return []string{line}
+	}
+	pieces := make([]string, 0, len(starts)+1)
+	last := 0
+	for _, start := range starts {
+		pieces = append(pieces, strings.TrimRightFunc(line[last:start], unicode.IsSpace))
+		last = start
+	}
+	pieces = append(pieces, strings.TrimLeftFunc(line[last:], unicode.IsSpace))
+	return pieces
+}
+
+func startsRewriteSolutionSubquestionParagraph(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	trimmed = strings.TrimSpace(strings.TrimPrefix(trimmed, `\qquad`))
+	trimmed = strings.TrimSpace(strings.TrimPrefix(trimmed, `\quad`))
+	num, size, ok := readOrderedListMarker(trimmed)
+	return ok && num > 1 && strings.TrimSpace(trimmed[size:]) != ""
+}
+
+func isSolutionSubquestionSplitBoundary(r rune) bool {
+	switch r {
+	case '.', '。', ';', '；', '!', '！', '?', '？':
+		return true
+	default:
+		return false
+	}
 }
 
 func leadingWhitespace(line string) string {
@@ -3275,39 +3463,154 @@ func collectRewriteProblemBlock(lines []string, start int) ([]string, int) {
 }
 
 func rewriteOptionalLabelsInProblem(block []string) ([]string, bool) {
-	if countOptionalBracketLabelsInBlock(block) < 2 {
+	lines, ok := collectOptionalItemRewriteLines(block)
+	if !ok {
 		return nil, false
 	}
+	items := splitOptionalItemRewriteLines(lines)
+	if len(items) < 2 {
+		return nil, false
+	}
+	return renderOptionalItemsAsProblems(items), true
+}
+
+func collectOptionalItemRewriteLines(block []string) ([]string, bool) {
 	var out []string
-	inOptionList := false
 	changed := false
+	inOptionList := false
 	for _, lineWithNL := range block {
 		line, suffix := splitRewriteLineEnding(lineWithNL)
 		trimmed := strings.TrimSpace(line)
-		if endsRewriteProblem(trimmed) && inOptionList {
-			out = append(out, `\end{optionlist}`+"\n")
-			inOptionList = false
+		if startsRewriteProblem(trimmed) || endsRewriteProblem(trimmed) {
+			continue
 		}
-		if !inOptionList && isRewriteChoiceCountOrganizationLine(trimmed) && len(findRewriteOptionalBracketLabels(line)) == 0 {
+		if strings.HasPrefix(trimmed, `\begin{optionlist}`) {
+			inOptionList = true
+			changed = true
+			continue
+		}
+		if strings.HasPrefix(trimmed, `\end{optionlist}`) {
+			inOptionList = false
+			changed = true
+			continue
+		}
+		if inOptionList && trimmed == `\textbf{` {
+			changed = true
+			continue
+		}
+		if isRewriteChoiceCountOrganizationLine(trimmed) && len(findRewriteOptionalBracketLabels(line)) == 0 {
 			changed = true
 			continue
 		}
 		if itemLines, ok := rewriteOptionalLabelLine(line, suffix); ok {
-			if !inOptionList {
-				out = append(out, `\begin{optionlist}`+"\n")
-				inOptionList = true
-			}
 			out = append(out, itemLines...)
 			changed = true
 			continue
 		}
 		out = append(out, lineWithNL)
 	}
-	if inOptionList {
-		out = append(out, `\end{optionlist}`+"\n")
-		changed = true
+	if !changed {
+		return nil, false
 	}
 	return out, changed
+}
+
+func splitOptionalItemRewriteLines(lines []string) [][]string {
+	var items [][]string
+	var current []string
+	var prefix []string
+	for _, lineWithNL := range lines {
+		line, suffix := splitRewriteLineEnding(lineWithNL)
+		if start, end, ok := findRewriteOptionalItemLabel(line); ok {
+			if current != nil {
+				items = append(items, trimRewriteBlankLines(current))
+			}
+			current = append([]string{}, trimRewriteBlankLines(prefix)...)
+			prefix = nil
+			rest := cleanRewriteOptionalItemFirstLine(line[end:])
+			if strings.TrimSpace(rest) != "" {
+				current = append(current, strings.TrimRight(rest, " \t")+suffix)
+			}
+			if strings.TrimSpace(line[:start]) != "" {
+				// Prefix text before an item label is usually stale formatting such as \textbf{.
+				// Keep only non-formatting text by attaching it before the item body.
+				prefixText := cleanRewriteOptionalItemFirstLine(line[:start])
+				if strings.TrimSpace(prefixText) != "" && !strings.HasPrefix(strings.TrimSpace(prefixText), `\textbf`) {
+					current = append([]string{strings.TrimRight(prefixText, " \t") + "\n"}, current...)
+				}
+			}
+			continue
+		}
+		if current == nil {
+			if strings.TrimSpace(line) != "" && strings.TrimSpace(line) != `\textbf{` {
+				prefix = append(prefix, lineWithNL)
+			}
+			continue
+		}
+		current = append(current, lineWithNL)
+	}
+	if current != nil {
+		items = append(items, trimRewriteBlankLines(current))
+	}
+	var nonempty [][]string
+	for _, item := range items {
+		if len(item) > 0 {
+			nonempty = append(nonempty, item)
+		}
+	}
+	return nonempty
+}
+
+func renderOptionalItemsAsProblems(items [][]string) []string {
+	var out []string
+	for i, item := range items {
+		if i > 0 {
+			out = append(out, "\n")
+		}
+		out = append(out, `\begin{problem}`+"\n")
+		out = append(out, item...)
+		out = append(out, `\end{problem}`+"\n")
+	}
+	return out
+}
+
+func trimRewriteBlankLines(lines []string) []string {
+	start := 0
+	for start < len(lines) && strings.TrimSpace(lines[start]) == "" {
+		start++
+	}
+	end := len(lines)
+	for end > start && strings.TrimSpace(lines[end-1]) == "" {
+		end--
+	}
+	return append([]string{}, lines[start:end]...)
+}
+
+func findRewriteOptionalItemLabel(line string) (int, int, bool) {
+	for start := 0; start < len(line); {
+		pos := strings.Index(line[start:], `\item[`)
+		if pos < 0 {
+			return 0, 0, false
+		}
+		abs := start + pos
+		rest := line[abs:]
+		for _, label := range []string{`A`, `B`, `C`, `D`} {
+			needle := `\item[\textbf{` + label + `.}]`
+			if strings.HasPrefix(rest, needle) {
+				return abs, abs + len(needle), true
+			}
+		}
+		start = abs + len(`\item[`)
+	}
+	return 0, 0, false
+}
+
+func cleanRewriteOptionalItemFirstLine(s string) string {
+	s = strings.TrimLeft(s, " \t　")
+	for strings.HasPrefix(s, "}") {
+		s = strings.TrimLeft(s[1:], " \t　")
+	}
+	return s
 }
 
 func countOptionalBracketLabelsInBlock(lines []string) int {

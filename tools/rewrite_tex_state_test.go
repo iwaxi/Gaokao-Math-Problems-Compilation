@@ -564,10 +564,10 @@ func TestRewriteFileSplitsPropertyListFromSubquestions(t *testing.T) {
 		"\\item 性质甲；\n" +
 		"\\item 性质乙.\n" +
 		"\\end{circlelist}\n\n" +
-		"\\begin{romanlist}\n" +
+		"\\begin{enumerate}\n" +
 		"\\item 若条件一，说明理由；\n" +
 		"\\item 若条件二，说明理由.\n" +
-		"\\end{romanlist}\n" +
+		"\\end{enumerate}\n" +
 		"\\end{problem}\n"
 	if got != want {
 		t.Fatalf("rewriteFile property list = %q, want %q", got, want)
@@ -585,10 +585,10 @@ func TestRewriteFileNormalizesRomanEnumerateList(t *testing.T) {
 	got, _ := rewriteFile("content/2099/sample.tex", input)
 	want := "\\begin{problem}\n" +
 		"题干：\n\n" +
-		"\\begin{romanlist}\n" +
+		"\\begin{enumerate}\n" +
 		"\\item 第一问；\n" +
 		"\\item 第二问.\n" +
-		"\\end{romanlist}\n" +
+		"\\end{enumerate}\n" +
 		"\\end{problem}\n"
 	if got != want {
 		t.Fatalf("rewriteFile roman enumerate = %q, want %q", got, want)
@@ -608,6 +608,27 @@ func TestRewriteFileRemovesExamOrganizationLines(t *testing.T) {
 	}
 }
 
+func TestRewriteFileRemovesManualEnumerateItemLabels(t *testing.T) {
+	input := "\\begin{problem}\n" +
+		"题干：\n" +
+		"\\begin{enumerate}\n" +
+		"\\item[(1)] 求逆矩阵；\n" +
+		"\\item[(2)] 求点坐标.\n" +
+		"\\end{enumerate}\n" +
+		"\\end{problem}\n"
+	got, _ := rewriteFile("content/2099/sample.tex", input)
+	want := "\\begin{problem}\n" +
+		"题干：\n" +
+		"\\begin{enumerate}\n" +
+		"\\item 求逆矩阵；\n" +
+		"\\item 求点坐标.\n" +
+		"\\end{enumerate}\n" +
+		"\\end{problem}\n"
+	if got != want {
+		t.Fatalf("rewriteFile manual item labels = %q, want %q", got, want)
+	}
+}
+
 func TestRewriteFileConvertsOptionalBracketLabels(t *testing.T) {
 	input := "\\begin{problem}\n" +
 		"三选一. 【A】求第一问. 【B】求第二问.\n\n" +
@@ -615,14 +636,36 @@ func TestRewriteFileConvertsOptionalBracketLabels(t *testing.T) {
 		"\\end{problem}\n"
 	got, _ := rewriteFile("content/2099/sample.tex", input)
 	want := "\\begin{problem}\n" +
-		"\\begin{optionlist}\n" +
-		"\\item[\\textbf{A.}] 求第一问.\n" +
-		"\\item[\\textbf{B.}] 求第二问.\n\n" +
-		"\\item[\\textbf{C.}] 求第三问.\n" +
-		"\\end{optionlist}\n" +
+		"求第一问.\n" +
+		"\\end{problem}\n\n" +
+		"\\begin{problem}\n" +
+		"求第二问.\n" +
+		"\\end{problem}\n\n" +
+		"\\begin{problem}\n" +
+		"求第三问.\n" +
 		"\\end{problem}\n"
 	if got != want {
 		t.Fatalf("rewriteFile optional labels = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteFileConvertsOptionListToProblems(t *testing.T) {
+	input := "\\begin{problem}\n" +
+		"\\begin{optionlist}\n" +
+		"\\item[\\textbf{A.}] 第一问.\n\n" +
+		"\\textbf{\n" +
+		"\\item[\\textbf{B.}] }第二问.\n" +
+		"\\end{optionlist}\n" +
+		"\\end{problem}\n"
+	got, _ := rewriteFile("content/2099/sample.tex", input)
+	want := "\\begin{problem}\n" +
+		"第一问.\n" +
+		"\\end{problem}\n\n" +
+		"\\begin{problem}\n" +
+		"第二问.\n" +
+		"\\end{problem}\n"
+	if got != want {
+		t.Fatalf("rewriteFile optionlist = %q, want %q", got, want)
 	}
 }
 
@@ -718,6 +761,30 @@ func TestRewriteTextColonAndSemicolonOutsideMath(t *testing.T) {
 	want := `求：证明结论；并求 \(A:B\).`
 	if got != want {
 		t.Fatalf("rewriteLineOutsideMath punct = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteChineseFullStopOutsideMath(t *testing.T) {
+	oldPunctuation := enablePunctuation
+	defer func() { enablePunctuation = oldPunctuation }()
+	enablePunctuation = true
+
+	mode := mathNone
+	got := rewriteLineOutsideMath(`因此答案为 \(2\)。且 \(\text{当 }x>0。\) 不改数学内句号。`, &mode, false, false)
+	want := `因此答案为 \(2\).且 \(\text{当 }x>0。\) 不改数学内句号.`
+	if got != want {
+		t.Fatalf("rewriteLineOutsideMath Chinese full stop = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteChineseFullStopsOnly(t *testing.T) {
+	input := "因此成立。且逗号, 不应在窄模式改变。\n" +
+		"数学内 \\(\\text{当 }x>0。\\) 不动。\n"
+	got := rewriteChineseFullStops(input)
+	want := "因此成立.且逗号, 不应在窄模式改变.\n" +
+		"数学内 \\(\\text{当 }x>0.\\) 不动.\n"
+	if got != want {
+		t.Fatalf("rewriteChineseFullStops = %q, want %q", got, want)
 	}
 }
 
@@ -1281,5 +1348,25 @@ func TestRewriteFileTreatsExamDisplayCasesAsMath(t *testing.T) {
 		"\\end{solution}\n"
 	if got != want {
 		t.Fatalf("rewriteFile examdisplay cleanup = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteFileSplitsSolutionSubquestionParagraphs(t *testing.T) {
+	input := "\\begin{solution}\n" +
+		"（1）由题意得\n" +
+		"\\(AF_1+AF_2=4\\)，所以周长为 \\(6\\).\n" +
+		"（2）设 \\(P(x_0,0)\\)，继续计算.\n" +
+		"当 \\(x_0=2\\) 时取等号，所以最小值为 \\(-4\\).（3）另设 \\(M(x_1,y_1)\\).\n" +
+		"\\end{solution}\n"
+	got, _ := rewriteFile("content/2099/sample.tex", input)
+	want := "\\begin{solution}\n" +
+		"（1）由题意得\n" +
+		"\\(AF_1+AF_2=4\\)，所以周长为 \\(6\\).\n\n" +
+		"（2）设 \\(P(x_0,0)\\)，继续计算.\n" +
+		"当 \\(x_0=2\\) 时取等号，所以最小值为 \\(-4\\).\n\n" +
+		"（3）另设 \\(M(x_1,y_1)\\).\n" +
+		"\\end{solution}\n"
+	if got != want {
+		t.Fatalf("rewriteFile solution subquestion paragraphs = %q, want %q", got, want)
 	}
 }

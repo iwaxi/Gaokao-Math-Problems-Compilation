@@ -222,6 +222,18 @@ func TestContainsTextHalfwidthPunctOutsideMath(t *testing.T) {
 	}
 }
 
+func TestContainsChineseFullStopOutsideMath(t *testing.T) {
+	mode := mathNone
+	if !containsChineseFullStopOutsideMath(`因此答案为 \(2\)。`, &mode) {
+		t.Fatal("Chinese full stop in prose should be reported")
+	}
+
+	mode = mathNone
+	if !containsChineseFullStopOutsideMath(`点满足 \(\text{当 }x>0。\)`, &mode) {
+		t.Fatal("Chinese full stop inside math text should also be reported")
+	}
+}
+
 func TestContainsQuadrantFillLayout(t *testing.T) {
 	if !containsQuadrantFillLayout(`则角 \(\alpha\) 的终边在第 象限 \fillinblank{}.`) {
 		t.Fatalf("expected quadrant fill layout hit")
@@ -364,6 +376,67 @@ func TestScanFileReportsOptionalBracketLabels(t *testing.T) {
 	}
 	if count != 2 {
 		t.Fatalf("optional_bracket_label hits = %d, want 2", count)
+	}
+}
+
+func TestScanFileReportsOptionListLabels(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sample.tex")
+	input := "\\begin{problem}\n" +
+		"\\begin{optionlist}\n" +
+		"\\item[\\textbf{A.}] 求第一问.\n" +
+		"\\item[\\textbf{B.}] 求第二问.\n" +
+		"\\end{optionlist}\n" +
+		"\\end{problem}\n"
+	if err := os.WriteFile(path, []byte(input), 0644); err != nil {
+		t.Fatal(err)
+	}
+	var hits []hit
+	if err := scanFile(path, &hits); err != nil {
+		t.Fatal(err)
+	}
+	envCount := 0
+	itemCount := 0
+	for _, h := range hits {
+		if h.category == "optionlist_environment" {
+			envCount++
+		}
+		if h.category == "optional_item_label" {
+			itemCount++
+		}
+	}
+	if envCount != 2 {
+		t.Fatalf("optionlist_environment hits = %d, want 2", envCount)
+	}
+	if itemCount != 2 {
+		t.Fatalf("optional_item_label hits = %d, want 2", itemCount)
+	}
+}
+
+func TestScanFileReportsManualEnumerateItemLabels(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sample.tex")
+	input := "\\begin{problem}\n" +
+		"\\begin{enumerate}\n" +
+		"\\item[(1)] 求逆矩阵；\n" +
+		"\\item[(2)] 求点坐标.\n" +
+		"\\end{enumerate}\n" +
+		"\\end{problem}\n"
+	if err := os.WriteFile(path, []byte(input), 0644); err != nil {
+		t.Fatal(err)
+	}
+	var hits []hit
+	if err := scanFile(path, &hits); err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, h := range hits {
+		if h.category == "manual_enumerate_item_label" {
+			count++
+		}
+	}
+	if count != 2 {
+		t.Fatalf("manual_enumerate_item_label hits = %d, want 2", count)
 	}
 }
 
@@ -542,6 +615,77 @@ func TestContainsSolutionMarkerBoundaries(t *testing.T) {
 		if containsSolutionMarker(line) {
 			t.Fatalf("solution marker false positive for %q", line)
 		}
+	}
+}
+
+func TestScanFileReportsSolutionSubquestionMissingParagraph(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sample.tex")
+	input := "\\begin{solution}\n" +
+		"（1）由题意得\n" +
+		"\\(AF_1+AF_2=4\\)，所以周长为 \\(6\\).\n" +
+		"（2）设 \\(P(x_0,0)\\)，继续计算.\n" +
+		"\n" +
+		"（3）另设 \\(M(x_1,y_1)\\).\n" +
+		"结论成立.（4）再分情况讨论.\n" +
+		"由（2）知结论成立.\n" +
+		"\\end{solution}\n"
+	if err := os.WriteFile(path, []byte(input), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	var hits []hit
+	if err := scanFile(path, &hits); err != nil {
+		t.Fatal(err)
+	}
+
+	var paragraphHits []hit
+	for _, h := range hits {
+		if h.category == "solution_subquestion_missing_paragraph" {
+			paragraphHits = append(paragraphHits, h)
+		}
+	}
+	if len(paragraphHits) != 2 {
+		t.Fatalf("solution_subquestion_missing_paragraph hits = %#v, want exactly two", paragraphHits)
+	}
+	if paragraphHits[0].line != 4 {
+		t.Fatalf("solution paragraph hit line = %d, want 4", paragraphHits[0].line)
+	}
+	if paragraphHits[1].line != 7 {
+		t.Fatalf("solution inline paragraph hit line = %d, want 7", paragraphHits[1].line)
+	}
+}
+
+func TestScanFileReportsInlineTexDrawingEnvironment(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sample.tex")
+	input := "\\begin{problem}\n" +
+		"如图.\n" +
+		"\\begin{tikzpicture}\n" +
+		"\\draw (0,0) -- (1,0);\n" +
+		"\\end{tikzpicture}\n" +
+		"\\texfigure{img_repaint/2099/sample/q1_fig1.tex}\n" +
+		"\\end{problem}\n"
+	if err := os.WriteFile(path, []byte(input), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	var hits []hit
+	if err := scanFile(path, &hits); err != nil {
+		t.Fatal(err)
+	}
+
+	var drawingHits []hit
+	for _, h := range hits {
+		if h.category == "inline_tex_drawing_environment" {
+			drawingHits = append(drawingHits, h)
+		}
+	}
+	if len(drawingHits) != 1 {
+		t.Fatalf("inline_tex_drawing_environment hits = %#v, want exactly one", drawingHits)
+	}
+	if drawingHits[0].line != 3 {
+		t.Fatalf("inline tex drawing line = %d, want 3", drawingHits[0].line)
 	}
 }
 
