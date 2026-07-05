@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -187,6 +188,9 @@ func scanFile(path string, hits *[]hit) error {
 		if containsFillBlankMisuse(line) {
 			addHit(hits, "fillinblank_misuse", path, lineNo, trimmed)
 		}
+		if containsFillBlankSpacing(line) {
+			addHit(hits, "fillinblank_spacing", path, lineNo, trimmed)
+		}
 		if inCustomDisplay {
 			customDisplayDepth = updateExamDisplayDepth(line, customDisplayDepth)
 			continue
@@ -198,7 +202,7 @@ func scanFile(path string, hits *[]hit) error {
 			inspect = line[pos+len(`\begin{problem}`):]
 			problemFigures = problemFigureState{}
 		}
-		if pos := strings.Index(line, `\problem`); pos >= 0 {
+		if pos := indexCommand(line, `\problem`); pos >= 0 {
 			current = zoneStem
 			inspect = line[pos+len(`\problem`):]
 			problemFigures = problemFigureState{}
@@ -302,6 +306,7 @@ func checkProblemFigurePlacement(path string, lineNo int, stemPart string, hits 
 			}
 			state.leadingFigures = nil
 		}
+		state.pendingFigures = nil
 		state.sawText = true
 	}
 }
@@ -412,7 +417,11 @@ func splitStemLine(line string) (string, *zone) {
 		{`\section`, zoneOther},
 		{`\chapter`, zoneOther},
 	} {
-		if pos := strings.Index(line, candidate.needle); pos >= 0 && pos < cutAt {
+		pos := strings.Index(line, candidate.needle)
+		if candidate.needle == `\problem` {
+			pos = indexCommand(line, candidate.needle)
+		}
+		if pos >= 0 && pos < cutAt {
 			cutAt = pos
 			z := candidate.next
 			next = &z
@@ -438,7 +447,11 @@ func splitStructuralLine(line string) (string, *zone) {
 		{`\section`, zoneOther},
 		{`\chapter`, zoneOther},
 	} {
-		if pos := strings.Index(line, candidate.needle); pos >= 0 && pos < cutAt {
+		pos := strings.Index(line, candidate.needle)
+		if candidate.needle == `\problem` {
+			pos = indexCommand(line, candidate.needle)
+		}
+		if pos >= 0 && pos < cutAt {
 			cutAt = pos
 			z := candidate.next
 			next = &z
@@ -582,12 +595,6 @@ func scanSolution(path string, lineNo int, line string, hits *[]hit, mode *mathM
 	}
 	if *mode != mathNone || *textMode != mathNone {
 		return
-	}
-	if containsBadSubnumDun(plain) {
-		addHit(hits, "bad_subnum_dun_solution", path, lineNo, line)
-	}
-	if containsBadSubnumASCII(plain) {
-		addHit(hits, "bad_subnum_ascii_solution", path, lineNo, line)
 	}
 	if containsUnitFillBlankLayout(line) {
 		addHit(hits, "unit_fillblank_layout_solution", path, lineNo, line)
@@ -1034,18 +1041,19 @@ func containsInlineSolutionMarker(s string) bool {
 		if j >= len(runes) || (runes[j] != ':' && runes[j] != '：') {
 			continue
 		}
-		prev := rune(0)
-		for k := i - 1; k >= 0; k-- {
-			if unicode.IsSpace(runes[k]) {
-				continue
-			}
-			prev = runes[k]
-			break
-		}
-		if prev == '求' {
+		prefix := strings.TrimSpace(string(runes[:i]))
+		if strings.HasSuffix(prefix, "求") {
 			continue
 		}
-		return true
+		if prefix == "" ||
+			strings.HasSuffix(prefix, `\item`) ||
+			strings.HasSuffix(prefix, "）") ||
+			strings.HasSuffix(prefix, ")") ||
+			strings.HasSuffix(prefix, ".") ||
+			strings.HasSuffix(prefix, "．") ||
+			strings.HasSuffix(prefix, "、") {
+			return true
+		}
 	}
 	return false
 }
@@ -1054,9 +1062,13 @@ func containsInlineChoiceOption(s string) bool {
 	if strings.Contains(s, `\choices`) || strings.Contains(s, `\choiceentry`) {
 		return false
 	}
+	if strings.Contains(s, `\begin{circlelist}`) || strings.Contains(s, `\end{circlelist}`) {
+		return false
+	}
+	plain := stripInlineMath(s)
 	count := 0
 	for _, needle := range []string{"(A)", "(B)", "(C)", "(D)", "（A）", "（B）", "（C）", "（D）"} {
-		if strings.Contains(s, needle) {
+		if strings.Contains(plain, needle) {
 			count++
 		}
 	}
@@ -1094,6 +1106,12 @@ func containsFillBlankMisuse(s string) bool {
 		}
 	}
 	return hasLetterAdjacentToFillBlank(s)
+}
+
+var fillBlankSpacingPattern = regexp.MustCompile(`(?:\\hfill[ \t　]*|[ \t　]+)\\fillinblank\{\}`)
+
+func containsFillBlankSpacing(s string) bool {
+	return fillBlankSpacingPattern.MatchString(s)
 }
 
 func containsInlineLimWithoutDisplaystyle(s string) bool {
@@ -1287,6 +1305,29 @@ func isOldProblemCommandLine(trimmed string) bool {
 	return trimmed == `\problem`
 }
 
+func indexCommand(s string, command string) int {
+	start := 0
+	for {
+		pos := strings.Index(s[start:], command)
+		if pos < 0 {
+			return -1
+		}
+		pos += start
+		if commandBoundary(s[pos:], len(command)) {
+			return pos
+		}
+		start = pos + len(command)
+	}
+}
+
+func commandBoundary(s string, end int) bool {
+	if end >= len(s) {
+		return true
+	}
+	r, _ := utf8.DecodeRuneInString(s[end:])
+	return !unicode.IsLetter(r)
+}
+
 func containsBeginEnv(s string, names []string) bool {
 	for start := 0; ; {
 		pos := strings.Index(s[start:], `\begin{`)
@@ -1346,18 +1387,44 @@ func containsUnitFillBlankLayout(s string) bool {
 	if pos < 0 {
 		return false
 	}
-	before := s
-	if pos > 48 {
-		before = s[pos-48 : pos]
-	} else {
-		before = s[:pos]
-	}
-	if containsUnitToken(before) {
+	before := s[:pos]
+	if hasUnitImmediatelyBeforeBlank(before) {
 		return true
 	}
 	after := s[pos+len(blank):]
 	if strings.HasPrefix(strings.TrimLeftFunc(after, unicode.IsSpace), `\(`) {
 		return false
+	}
+	return false
+}
+
+func hasUnitImmediatelyBeforeBlank(before string) bool {
+	trimmed := strings.TrimRightFunc(before, unicode.IsSpace)
+	if trimmed == "" {
+		return false
+	}
+	if strings.HasSuffix(trimmed, `\)`) {
+		start := strings.LastIndex(trimmed, `\(`)
+		if start >= 0 {
+			return containsTeXUnitToken(trimmed[start:])
+		}
+	}
+	for _, suffix := range []string{"cm^2", "cm²", "mm^2", "mm²", "km^2", "km²", "cm", "mm", "km"} {
+		if strings.HasSuffix(trimmed, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+func containsTeXUnitToken(s string) bool {
+	for _, unit := range []string{
+		`\mathrm{cm`, `\mathrm{mm`, `\mathrm{km`, `\mathrm{m`,
+		`\text{ cm`, `\text{cm`, `\text{ mm`, `\text{mm`, `\text{ km`, `\text{km`, `\text{ m`, `\text{m`,
+	} {
+		if strings.Contains(s, unit) {
+			return true
+		}
 	}
 	return false
 }
@@ -1375,14 +1442,40 @@ func containsBareUnitText(plain string) bool {
 		for j < len(runes) && unicode.IsSpace(runes[j]) {
 			j++
 		}
-		for _, unit := range []string{"cm", "mm", "m", "km"} {
+		for _, unit := range []string{"cm", "mm", "km"} {
 			if hasRunePrefix(runes[j:], unit) {
 				return true
 			}
 		}
+		if hasBareMeterUnitPrefix(runes[j:]) {
+			return true
+		}
 	}
 	return strings.Contains(plain, "cm^2") || strings.Contains(plain, "m^2") ||
 		strings.Contains(plain, "cm²") || strings.Contains(plain, "m²")
+}
+
+func hasBareMeterUnitPrefix(runes []rune) bool {
+	if len(runes) == 0 || runes[0] != 'm' {
+		return false
+	}
+	if len(runes) == 1 {
+		return true
+	}
+	next := runes[1]
+	if unicode.IsLetter(next) {
+		return false
+	}
+	if unicode.IsSpace(next) {
+		for _, r := range runes[2:] {
+			if unicode.IsSpace(r) {
+				continue
+			}
+			next = r
+			break
+		}
+	}
+	return next != '-' && next != '+' && next != '=' && next != '<' && next != '>' && next != ')' && next != '）'
 }
 
 func hasOrderedLabelSequence(s string) bool {
@@ -1467,6 +1560,13 @@ func containsBadSubnumDun(s string) bool {
 		if !unicode.IsDigit(r) || (i > 0 && isWordRune(runes[i-1])) {
 			continue
 		}
+		prefixEnd := i
+		if i > 0 && (runes[i-1] == '（' || runes[i-1] == '(') {
+			prefixEnd = i - 1
+		}
+		if isSubnumReferencePrefix(string(runes[:prefixEnd])) {
+			continue
+		}
 		j := i + 1
 		for j < len(runes) && unicode.IsDigit(runes[j]) {
 			j++
@@ -1523,12 +1623,51 @@ func containsBadSubnumFullwidth(s string) bool {
 		if j >= len(runes) || runes[j] != '）' {
 			continue
 		}
+		inner := string(runes[i+1 : j])
+		if !isLikelySubnumInner(inner) || isSubnumReferencePrefix(string(runes[:i])) {
+			continue
+		}
 		rest := strings.TrimLeftFunc(string(runes[j+1:]), unicode.IsSpace)
 		if rest == "" {
 			continue
 		}
 		first, _ := firstRune(rest)
 		if isCJK(first) || first == '[' || first == '【' || first == '\\' {
+			return true
+		}
+	}
+	return false
+}
+
+func isLikelySubnumInner(inner string) bool {
+	inner = strings.TrimSpace(inner)
+	if inner == "" {
+		return false
+	}
+	if n, err := strconv.Atoi(inner); err == nil {
+		return n >= 1 && n <= 9
+	}
+	runes := []rune(inner)
+	if len(runes) == 1 && ((runes[0] >= 'a' && runes[0] <= 'z') || (runes[0] >= 'A' && runes[0] <= 'Z')) {
+		return true
+	}
+	for _, r := range runes {
+		if !((r >= 'Ⅰ' && r <= 'Ⅻ') || (r >= 'ⅰ' && r <= 'ⅻ')) {
+			return false
+		}
+	}
+	return len(runes) <= 4
+}
+
+func isSubnumReferencePrefix(prefix string) bool {
+	prefix = strings.TrimSpace(prefix)
+	for _, cue := range []string{
+		"图", "本题", "问题", "条件", "方程", "方程组", "式", "由", "在", "按",
+		"对", "对于", "根据", "利用", "讨论", "类似于", "针对", "设", "第",
+		"取", "是", "为", "与", "服从", "用", "将", "比", "以", "性质",
+		"结合", "计算", "试用", "请将", "现对", "说明", "比较", "满足",
+	} {
+		if strings.HasSuffix(prefix, cue) {
 			return true
 		}
 	}
@@ -2148,11 +2287,26 @@ func hasLetterAdjacentToFillBlank(s string) bool {
 		abs := start + pos
 		before := previousRune(s[:abs])
 		after := nextRune(s[abs+len(needle):])
-		if isLatin(before) || isLatin(after) {
+		if (isLatin(before) && !endsWithControlWord(s[:abs])) || isLatin(after) {
 			return true
 		}
 		start = abs + len(needle)
 	}
+}
+
+func endsWithControlWord(s string) bool {
+	if s == "" {
+		return false
+	}
+	i := len(s) - 1
+	for i >= 0 {
+		b := s[i]
+		if !((b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')) {
+			break
+		}
+		i--
+	}
+	return i >= 0 && i < len(s)-1 && s[i] == '\\'
 }
 
 func stripInlineMath(s string) string {

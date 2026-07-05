@@ -311,6 +311,21 @@ func TestListAndUnitLayoutScans(t *testing.T) {
 	if !containsBadSubnumFullwidth(`（a）证明结论成立.`) {
 		t.Fatal("letter subquestion label in stem should be reported")
 	}
+	if containsBadSubnumFullwidth(`图（1）表示平均气温，图（2）表示用电量.`) {
+		t.Fatal("figure references should not be reported as subquestion labels")
+	}
+	if containsBadSubnumFullwidth(`已知韦恩（Venn）图如图所示.`) {
+		t.Fatal("parenthesized words should not be reported as subquestion labels")
+	}
+	if containsBadSubnumFullwidth(`\item 在（2）的条件下求最值.`) {
+		t.Fatal("subquestion references should not be reported as labels")
+	}
+	if containsBadSubnumFullwidth(`若 \(a\) 取（2）中确定的范围内的最小整数，求最大项.`) {
+		t.Fatal("subquestion references after verbs should not be reported as labels")
+	}
+	if containsBadSubnumDun(`从条件（1）、条件（2）中选择一个.`) {
+		t.Fatal("condition references should not be reported as dun subquestion labels")
+	}
 	if !containsInlineSubquestionList(`已知函数 \(f(x)\). （1）求最小正周期；（2）求最大值.`) {
 		t.Fatal("inline subquestion list should be reported")
 	}
@@ -323,17 +338,73 @@ func TestListAndUnitLayoutScans(t *testing.T) {
 	if containsInlineConditionList(`关于函数 \(f(x)\)，有下列命题：\begin{circlelist}\item 正确；\item 错误.\end{circlelist}`) {
 		t.Fatal("circlelist condition list should not be reported")
 	}
+	if containsInlineChoiceOption(`\begin{circlelist}\item \(A \subseteq B\)；\item \(A = B\).\end{circlelist}`) {
+		t.Fatal("circlelist items should not be reported as inline choices")
+	}
+	if containsInlineChoiceOption(`已知事件 \(A,B\) 相互独立，\(P(A)=\frac12\)，\(P(B)=\frac12\).`) {
+		t.Fatal("math labels A/B should not be reported as inline choices")
+	}
+	if !containsInlineChoiceOption(`下列判断正确的是（A）正确（B）错误`) {
+		t.Fatal("inline text choice labels should be reported")
+	}
 	if !containsUnitFillBlankLayout(`侧面积是 \(\mathrm{cm}^2\)\fillinblank{}.`) {
 		t.Fatal("unit before fillinblank should be reported")
+	}
+	if !containsUnitFillBlankLayout(`侧面积为 \(\mathrm{cm}^2\) \fillinblank{}.`) {
+		t.Fatal("spaced unit before fillinblank should be reported")
 	}
 	if containsUnitFillBlankLayout(`侧面积是 \fillinblank{}\(\mathrm{cm}^2\).`) {
 		t.Fatal("unit after fillinblank should not be reported")
 	}
+	if containsUnitFillBlankLayout(`侧棱长为 \(3\mathrm{cm}\)，底面边长为 \(4\mathrm{cm}\) 的正四棱锥的体积为 \fillinblank{}\(\mathrm{cm}^3\).`) {
+		t.Fatal("earlier units in the sentence should not be reported when answer unit follows the blank")
+	}
+	if containsUnitFillBlankLayout(`若直线垂直，则 \(m = \) \fillinblank{}.`) {
+		t.Fatal("variable m before fillinblank should not be mistaken for a unit")
+	}
 	if containsUnitFillBlankLayout(`已知 \(\sin^{2}\gamma = 1\)，最大值等于 \fillinblank{}.`) {
 		t.Fatal("tex command text should not be mistaken for a unit")
 	}
+	if containsFillBlankMisuse(`方程的根 \(x\approx\fillinblank{}\).`) {
+		t.Fatal("command before fillinblank should not be reported as adjacent Latin text")
+	}
+	if containsFillBlankMisuse(`\item\fillinblank{}；`) {
+		t.Fatal("item command before fillinblank should not be reported as adjacent Latin text")
+	}
+	if !containsFillBlankSpacing(`离心率为 \fillinblank{}.`) {
+		t.Fatal("space before fillinblank should be reported")
+	}
+	if !containsFillBlankSpacing(`离心率为\hfill\fillinblank{}.`) {
+		t.Fatal("hfill before fillinblank should be reported")
+	}
+	if containsFillBlankSpacing(`离心率为\fillinblank{}.`) {
+		t.Fatal("adjacent fillinblank should not be reported")
+	}
 	if !containsBareUnitText(`底面边长为 4 cm，侧面积为 3cm^2`) {
 		t.Fatal("bare text units should be reported")
+	}
+	if containsBareUnitText(`设斜率为 k，证明：2m - k 为定值.`) {
+		t.Fatal("algebraic term 2m should not be mistaken for a unit")
+	}
+}
+
+func TestContainsSolutionMarkerBoundaries(t *testing.T) {
+	for _, line := range []string{
+		`解：设 \(x=1\).`,
+		`（1）解：设 \(x=1\).`,
+		`\item 解：设 \(x=1\).`,
+	} {
+		if !containsSolutionMarker(line) {
+			t.Fatalf("solution marker should be reported for %q", line)
+		}
+	}
+	for _, line := range []string{
+		`二、求下列方程的通解：`,
+		`因式分解：\(x^2-1\)。`,
+	} {
+		if containsSolutionMarker(line) {
+			t.Fatalf("solution marker false positive for %q", line)
+		}
 	}
 }
 
@@ -482,6 +553,28 @@ func TestScanFileSkipsLayoutCommandFalsePositives(t *testing.T) {
 	}
 }
 
+func TestScanFileDoesNotTreatProblemPrefixMacroAsProblem(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sample.tex")
+	input := "\\begin{problem}\n" +
+		"题干文字.\n" +
+		"\\makebox[\\linewidth][r]{\\problemconsumeinlineblockprefix\\originalincludegraphics[width=5.6cm]{source/a.pdf}}\n" +
+		"\\end{problem}\n"
+	if err := os.WriteFile(path, []byte(input), 0644); err != nil {
+		t.Fatal(err)
+	}
+	var hits []hit
+	if err := scanFile(path, &hits); err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range hits {
+		switch h.category {
+		case "bare_unit_text", "naked_latin_math":
+			t.Fatalf("problem prefix macro should not produce %s hit: %#v", h.category, h)
+		}
+	}
+}
+
 func TestScanFileReportsOldProblemCommand(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "sample.tex")
@@ -581,6 +674,19 @@ func TestScanFileReportsConditionFigureBeforeSubquestions(t *testing.T) {
 		"\\choices\n" +
 		"\\choiceentry{A}{正确}\n" +
 		"\\choiceentry{B}{错误}\n" +
+		"\\end{problem}\n\n" +
+		"\\begin{problem}\n" +
+		"三选一. 【A】如图，证明结论.\n" +
+		"\\begin{enumerate}[label={（\\arabic*）}]\n" +
+		"\\item 证明结论；\n" +
+		"\\item 求角度.\n" +
+		"\\end{enumerate}\n\n" +
+		"\\bitmapfigure[max width=0.6\\linewidth]{img/option-a.png}\n\n" +
+		"【B】已知曲线，求参数.\n" +
+		"\\begin{enumerate}[label={（\\arabic*）}]\n" +
+		"\\item 求参数；\n" +
+		"\\item 求面积.\n" +
+		"\\end{enumerate}\n" +
 		"\\end{problem}\n"
 	if err := os.WriteFile(path, []byte(input), 0644); err != nil {
 		t.Fatal(err)

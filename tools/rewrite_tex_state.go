@@ -196,6 +196,7 @@ func rewriteFile(path string, input string) (string, []rewriteChange) {
 		rewritten := line
 		if enableFillBlanks {
 			rewritten = rewriteUnderlineFillBlanks(rewritten)
+			rewritten = rewriteFillBlankSpacing(rewritten)
 		}
 		if enableTrig {
 			rewritten = rewriteOldTrigSymbols(rewritten)
@@ -260,8 +261,18 @@ func rewriteFile(path string, input string) (string, []rewriteChange) {
 			after:  "trailing question after circlelist",
 		})
 	}
-	movedOutput := rewriteProblemFigurePlacement(circleListOutput)
-	if movedOutput != circleListOutput {
+	standaloneListOutput := rewriteStandaloneSubquestionBlocks(circleListOutput)
+	if standaloneListOutput != circleListOutput {
+		changes = append(changes, rewriteChange{
+			kind:   "standalone_subquestion_block",
+			path:   path,
+			line:   1,
+			before: "standalone （1）/（2） subquestion lines",
+			after:  "enumerate subquestion block",
+		})
+	}
+	movedOutput := rewriteProblemFigurePlacement(standaloneListOutput)
+	if movedOutput != standaloneListOutput {
 		changes = append(changes, rewriteChange{
 			kind:   "problem_figure_placement",
 			path:   path,
@@ -503,6 +514,12 @@ func rewriteUnderlineFillBlanks(line string) string {
 	return line
 }
 
+func rewriteFillBlankSpacing(line string) string {
+	line = regexp.MustCompile(`\\hfill[ \t　]*(\\fillinblank\{\})`).ReplaceAllString(line, `$1`)
+	line = regexp.MustCompile(`[ \t　]+(\\fillinblank\{\})`).ReplaceAllString(line, `$1`)
+	return line
+}
+
 func rewriteShanghaiChapter(line string) string {
 	return shanghaiChapterRe.ReplaceAllStringFunc(line, func(match string) string {
 		parts := shanghaiChapterRe.FindStringSubmatch(match)
@@ -686,6 +703,132 @@ func rewriteInlineStemLists(line string) string {
 		return rewritten
 	}
 	return line
+}
+
+func rewriteStandaloneSubquestionBlocks(input string) string {
+	lines := strings.SplitAfter(input, "\n")
+	var out strings.Builder
+	inProblem := false
+	listDepth := 0
+	for i := 0; i < len(lines); {
+		line, suffix := splitRewriteLineEnding(lines[i])
+		trimmed := strings.TrimSpace(line)
+		if startsRewriteProblem(trimmed) {
+			inProblem = true
+			listDepth = 0
+		}
+		if inProblem {
+			if items, next, ok := collectStandaloneSubquestionBlock(lines, i); ok {
+				out.WriteString(`\begin{enumerate}[label={（\arabic*）},itemsep=0.2em]`)
+				out.WriteString("\n")
+				for _, item := range items {
+					out.WriteString(`\item `)
+					out.WriteString(item)
+					out.WriteString("\n")
+				}
+				out.WriteString(`\end{enumerate}`)
+				if next < len(lines) {
+					out.WriteString("\n")
+				}
+				i = next
+				continue
+			}
+		}
+		out.WriteString(line)
+		out.WriteString(suffix)
+		listDepth = updateRewriteListDepth(trimmed, listDepth)
+		if endsRewriteProblem(trimmed) {
+			inProblem = false
+			listDepth = 0
+		}
+		i++
+	}
+	return out.String()
+}
+
+func collectStandaloneSubquestionBlock(lines []string, start int) ([]string, int, bool) {
+	var items []string
+	expected := 1
+	i := start
+	for i < len(lines) {
+		line, _ := splitRewriteLineEnding(lines[i])
+		trimmed := strings.TrimSpace(line)
+		num, item, ok := parseStandaloneSubquestionLine(trimmed)
+		if !ok || num != expected {
+			break
+		}
+		items = append(items, item)
+		i++
+		for i < len(lines) {
+			nextLine, _ := splitRewriteLineEnding(lines[i])
+			if strings.TrimSpace(nextLine) != "" {
+				break
+			}
+			i++
+		}
+		expected++
+	}
+	if len(items) < 2 {
+		return nil, start, false
+	}
+	return items, i, true
+}
+
+func parseStandaloneSubquestionLine(trimmed string) (int, string, bool) {
+	trimmed = strings.TrimSpace(strings.TrimPrefix(trimmed, `\qquad`))
+	trimmed = strings.TrimSpace(strings.TrimPrefix(trimmed, `\quad`))
+	if !strings.HasPrefix(trimmed, "（") {
+		return 0, "", false
+	}
+	end := strings.Index(trimmed, "）")
+	if end < 0 {
+		return 0, "", false
+	}
+	inner := strings.TrimSpace(trimmed[len("（"):end])
+	if inner == "" || len(inner) > 2 {
+		return 0, "", false
+	}
+	num, err := strconv.Atoi(inner)
+	if err != nil || num < 1 || num > 9 {
+		return 0, "", false
+	}
+	item := strings.TrimSpace(trimmed[end+len("）"):])
+	if item == "" {
+		return 0, "", false
+	}
+	return num, item, true
+}
+
+func splitRewriteLineEnding(lineWithNL string) (string, string) {
+	if strings.HasSuffix(lineWithNL, "\n") {
+		return strings.TrimSuffix(lineWithNL, "\n"), "\n"
+	}
+	return lineWithNL, ""
+}
+
+func startsRewriteProblem(trimmed string) bool {
+	return strings.HasPrefix(trimmed, `\begin{problem}`) || strings.HasPrefix(trimmed, `\problem`)
+}
+
+func endsRewriteProblem(trimmed string) bool {
+	return strings.HasPrefix(trimmed, `\end{problem}`) ||
+		strings.HasPrefix(trimmed, `\begin{answer}`) ||
+		strings.HasPrefix(trimmed, `\answer{`) ||
+		strings.HasPrefix(trimmed, `\begin{solution}`) ||
+		strings.HasPrefix(trimmed, `\solution{`)
+}
+
+func updateRewriteListDepth(trimmed string, depth int) int {
+	if strings.HasPrefix(trimmed, `\begin{enumerate}`) || strings.HasPrefix(trimmed, `\begin{circlelist}`) {
+		depth++
+	}
+	if strings.HasPrefix(trimmed, `\end{enumerate}`) || strings.HasPrefix(trimmed, `\end{circlelist}`) {
+		depth--
+		if depth < 0 {
+			return 0
+		}
+	}
+	return depth
 }
 
 type inlineListMarker struct {
@@ -881,7 +1024,7 @@ func leadingSequentialMarkers(markers []inlineListMarker) []inlineListMarker {
 
 func hasSubquestionCue(line string, markers []inlineListMarker) bool {
 	prefix := strings.TrimSpace(line[:markers[0].start])
-	for _, cue := range []string{"求", "证明", "求证", "写出", "计算", "判断", "作", "问", "试问", "当", "若", "设", "在"} {
+	for _, cue := range []string{"求", "证明", "求证", "写出", "计算", "判断", "作", "问", "试问", "当", "若", "设", "在", "中", "如果", "为了", "完成", "用", "通过", "至少", "分别", "讨论", "根据", "假设", "取", "将", "记", "试", "研究", "说明", "估计", "没有", "每个", "每", "是否", "解", "请"} {
 		if strings.HasSuffix(prefix, cue) || strings.HasSuffix(prefix, cue+"：") || strings.HasSuffix(prefix, cue+":") {
 			return true
 		}
@@ -891,7 +1034,7 @@ func hasSubquestionCue(line string, markers []inlineListMarker) bool {
 				end = markers[i+1].start
 			}
 			item := strings.TrimSpace(line[marker.end:end])
-			if strings.HasPrefix(item, cue) {
+			if strings.HasPrefix(item, cue) || strings.Contains(item, `\fillinblank{}`) {
 				return true
 			}
 		}
@@ -905,6 +1048,11 @@ func collectOrderedMarkersOutsideMath(line string) []inlineListMarker {
 		for i := start; i < end; {
 			num, size, ok := readOrderedListMarker(line[i:end])
 			if ok {
+				if isASCIIDigit(line[i]) && !isLabelBoundary(beforeNonSpace(line[:i])) {
+					_, runeSize := utf8.DecodeRuneInString(line[i:end])
+					i += runeSize
+					continue
+				}
 				markers = append(markers, inlineListMarker{start: i, end: i + size, num: num})
 				i += size
 				continue
@@ -967,11 +1115,17 @@ func scanOutsideMathRanges(line string, onRange func(start int, end int)) {
 func readOrderedListMarker(s string) (int, int, bool) {
 	if strings.HasPrefix(s, "（") {
 		if num, size, ok := readDigitsBeforeClose(s[len("（"):], "）"); ok {
+			if num < 1 {
+				return 0, 0, false
+			}
 			return num, len("（") + size + len("）"), true
 		}
 	}
 	if strings.HasPrefix(s, "(") {
 		if num, size, ok := readDigitsBeforeClose(s[1:], ")"); ok {
+			if num < 1 {
+				return 0, 0, false
+			}
 			return num, 1 + size + 1, true
 		}
 	}
@@ -982,10 +1136,16 @@ func readOrderedListMarker(s string) (int, int, bool) {
 		}
 		if strings.HasPrefix(s[i:], "）") {
 			num, err := strconv.Atoi(s[:i])
+			if err == nil && num < 1 {
+				return 0, 0, false
+			}
 			return num, i + len("）"), err == nil
 		}
 		if strings.HasPrefix(s[i:], ")") {
 			num, err := strconv.Atoi(s[:i])
+			if err == nil && num < 1 {
+				return 0, 0, false
+			}
 			return num, i + 1, err == nil
 		}
 	}

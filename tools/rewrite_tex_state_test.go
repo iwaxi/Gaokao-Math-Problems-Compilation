@@ -239,6 +239,14 @@ func TestRewriteUnderlineFillBlanks(t *testing.T) {
 	}
 }
 
+func TestRewriteFillBlankSpacing(t *testing.T) {
+	got := rewriteFillBlankSpacing(`离心率为 \fillinblank{}，且 \(a= \fillinblank{}\)，结果为\hfill\fillinblank{}.`)
+	want := `离心率为\fillinblank{}，且 \(a=\fillinblank{}\)，结果为\fillinblank{}.`
+	if got != want {
+		t.Fatalf("rewriteFillBlankSpacing = %q, want %q", got, want)
+	}
+}
+
 func TestRewriteTextCommaOutsideMath(t *testing.T) {
 	oldPunctuation := enablePunctuation
 	defer func() { enablePunctuation = oldPunctuation }()
@@ -353,6 +361,181 @@ func TestRewriteInlineSubquestionsIgnoresLaterReferences(t *testing.T) {
 		"\\end{problem}\n"
 	if got != want {
 		t.Fatalf("rewriteFile inline subquestions with references = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteInlineSubquestionsWithConditionCues(t *testing.T) {
+	oldPunctuation := enablePunctuation
+	oldLabels := enableLabels
+	defer func() {
+		enablePunctuation = oldPunctuation
+		enableLabels = oldLabels
+	}()
+	enablePunctuation = true
+	enableLabels = true
+
+	input := "\\begin{problem}\n" +
+		"设数列. （1）如果 \\(c \\neq 0\\)，求证结论；（2）如果 \\(c = 0\\)，求常数值.\n" +
+		"\\end{problem}\n"
+	got, _ := rewriteFile("content/2099/sample.tex", input)
+	want := "\\begin{problem}\n" +
+		"设数列.\n" +
+		"\\begin{enumerate}[label={（\\arabic*）},itemsep=0.2em]\n" +
+		"\\item 如果 \\(c \\neq 0\\)，求证结论；\n" +
+		"\\item 如果 \\(c = 0\\)，求常数值.\n" +
+		"\\end{enumerate}\n" +
+		"\\end{problem}\n"
+	if got != want {
+		t.Fatalf("rewriteFile condition cue subquestions = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteInlineSubquestionsWithColonIntro(t *testing.T) {
+	oldPunctuation := enablePunctuation
+	oldLabels := enableLabels
+	defer func() {
+		enablePunctuation = oldPunctuation
+		enableLabels = oldLabels
+	}()
+	enablePunctuation = true
+	enableLabels = true
+
+	input := "\\begin{problem}\n" +
+		"求该市的任 4 位申请人中： （1） 没有人申请 A 片区房源的概率；（2） 每个片区的房源都有人申请的概率.\n" +
+		"\\end{problem}\n"
+	got, _ := rewriteFile("content/2099/sample.tex", input)
+	want := "\\begin{problem}\n" +
+		"求该市的任 4 位申请人中：\n" +
+		"\\begin{enumerate}[label={（\\arabic*）},itemsep=0.2em]\n" +
+		"\\item 没有人申请 A 片区房源的概率；\n" +
+		"\\item 每个片区的房源都有人申请的概率.\n" +
+		"\\end{enumerate}\n" +
+		"\\end{problem}\n"
+	if got != want {
+		t.Fatalf("rewriteFile colon intro subquestions = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteInlineSubquestionsWithMathBeforeMarkers(t *testing.T) {
+	oldPunctuation := enablePunctuation
+	oldLabels := enableLabels
+	defer func() {
+		enablePunctuation = oldPunctuation
+		enableLabels = oldLabels
+	}()
+	enablePunctuation = true
+	enableLabels = true
+
+	input := "\\begin{problem}\n" +
+		"设函数 \\( f(x) = ax^2 + bx + c (a \\neq 0) \\)，曲线 \\( y = f(x) \\) 通过点 (0, 2a + 3)，且在点 (\\(-1\\)，f(\\(-1\\))) 处的切线垂直于 \\( y \\) 轴. （1） 用 a 分别表示 b 和 c；（2） 当 \\(bc\\) 取得最小值时，求函数 \\(g(x) = -f(x)e^{-x}\\) 的单调区间.\n" +
+		"\\end{problem}\n"
+	got, _ := rewriteFile("content/2099/sample.tex", input)
+	if got == input {
+		line := "设函数 \\( f(x) = ax^2 + bx + c (a \\neq 0) \\)，曲线 \\( y = f(x) \\) 通过点 (0, 2a + 3)，且在点 (\\(-1\\)，f(\\(-1\\))) 处的切线垂直于 \\( y \\) 轴. （1） 用 a 分别表示 b 和 c；（2） 当 \\(bc\\) 取得最小值时，求函数 \\(g(x) = -f(x)e^{-x}\\) 的单调区间."
+		markers := leadingSequentialMarkers(collectOrderedMarkersOutsideMath(line))
+		t.Fatalf("rewriteFile math-before-marker subquestions stayed unchanged; markers=%#v cue=%v", markers, hasSubquestionCue(line, markers))
+	}
+}
+
+func TestRewriteInlineSubquestionsIgnoresZeroParentheses(t *testing.T) {
+	line := `曲线在点(0, f(0))处有切线. （1）求参数；（2）讨论单调性.`
+	markers := leadingSequentialMarkers(collectOrderedMarkersOutsideMath(line))
+	if !hasSequentialMarkers(markers) || markers[0].num != 1 {
+		t.Fatalf("markers after zero parentheses = %#v, want sequence from 1", markers)
+	}
+}
+
+func TestRewriteInlineSubquestionsWithFillBlanks(t *testing.T) {
+	oldPunctuation := enablePunctuation
+	oldLabels := enableLabels
+	defer func() {
+		enablePunctuation = oldPunctuation
+		enableLabels = oldLabels
+	}()
+	enablePunctuation = true
+	enableLabels = true
+
+	input := "\\begin{problem}\n" +
+		"则（1）\\(P(A)=\\)\\fillinblank{}；（2）\\(P(B|A)=\\)\\fillinblank{}.\n" +
+		"\\end{problem}\n"
+	got, _ := rewriteFile("content/2099/sample.tex", input)
+	want := "\\begin{problem}\n" +
+		"则\n" +
+		"\\begin{enumerate}[label={（\\arabic*）},itemsep=0.2em]\n" +
+		"\\item \\(P(A)=\\)\\fillinblank{}；\n" +
+		"\\item \\(P(B|A)=\\)\\fillinblank{}.\n" +
+		"\\end{enumerate}\n" +
+		"\\end{problem}\n"
+	if got != want {
+		t.Fatalf("rewriteFile fillblank subquestions = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteStandaloneSubquestionBlockInProblemStem(t *testing.T) {
+	oldLabels := enableLabels
+	defer func() { enableLabels = oldLabels }()
+	enableLabels = true
+
+	input := "\\begin{problem}\n" +
+		"计算：\n\n" +
+		"（1）求 \\(a\\)；\n\n" +
+		"（2）求 \\(b\\).\n\n" +
+		"\\end{problem}\n"
+	got, _ := rewriteFile("content/2099/sample.tex", input)
+	want := "\\begin{problem}\n" +
+		"计算：\n\n" +
+		"\\begin{enumerate}[label={（\\arabic*）},itemsep=0.2em]\n" +
+		"\\item 求 \\(a\\)；\n" +
+		"\\item 求 \\(b\\).\n" +
+		"\\end{enumerate}\n" +
+		"\\end{problem}\n"
+	if got != want {
+		t.Fatalf("rewriteFile standalone subquestions = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteStandaloneSubquestionBlockIgnoresReferences(t *testing.T) {
+	oldLabels := enableLabels
+	defer func() { enableLabels = oldLabels }()
+	enableLabels = true
+
+	input := "\\begin{problem}\n" +
+		"已知函数.\n" +
+		"\\begin{enumerate}[label={（\\arabic*）},itemsep=0.2em]\n" +
+		"\\item 求范围；\n" +
+		"\\item 在（1）的条件下求最值.\n" +
+		"\\end{enumerate}\n" +
+		"\\end{problem}\n"
+	got, _ := rewriteFile("content/2099/sample.tex", input)
+	if got != input {
+		t.Fatalf("rewriteFile reference in existing list = %q, want unchanged", got)
+	}
+}
+
+func TestRewriteNestedStandaloneSubquestionBlock(t *testing.T) {
+	oldLabels := enableLabels
+	defer func() { enableLabels = oldLabels }()
+	enableLabels = true
+
+	input := "\\begin{problem}\n" +
+		"\\begin{enumerate}\n" +
+		"\\item 若公共点存在，\n\n" +
+		"\\quad（1）当 \\(a=0\\) 时，求 \\(b\\)；\n\n" +
+		"\\quad（2）证明结论.\n" +
+		"\\end{enumerate}\n" +
+		"\\end{problem}\n"
+	got, _ := rewriteFile("content/2099/sample.tex", input)
+	want := "\\begin{problem}\n" +
+		"\\begin{enumerate}\n" +
+		"\\item 若公共点存在，\n\n" +
+		"\\begin{enumerate}[label={（\\arabic*）},itemsep=0.2em]\n" +
+		"\\item 当 \\(a=0\\) 时，求 \\(b\\)；\n" +
+		"\\item 证明结论.\n" +
+		"\\end{enumerate}\n" +
+		"\\end{enumerate}\n" +
+		"\\end{problem}\n"
+	if got != want {
+		t.Fatalf("rewriteFile nested standalone subquestions = %q, want %q", got, want)
 	}
 }
 
