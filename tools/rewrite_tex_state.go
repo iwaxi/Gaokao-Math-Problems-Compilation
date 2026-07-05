@@ -211,7 +211,15 @@ func rewriteFile(path string, input string) (string, []rewriteChange) {
 		if !inCustomDisplay && (enableLabels || enableLatin || enablePunctuation || enableQuadrantFill || enableNegativeNumbers) {
 			latinAllowed := enableLatin && !skipLabelLatinRewrite && latinRewriteAllowed(rewritten, zone)
 			labelAllowed := enableLabels && !skipLabelLatinRewrite
+			oldPunctuation := enablePunctuation
+			if isLikelyTikzCommandLine(rewritten) {
+				enablePunctuation = false
+			}
 			rewritten = rewriteLineOutsideMath(rewritten, &mode, labelAllowed, latinAllowed)
+			enablePunctuation = oldPunctuation
+		}
+		if zone == rewriteStem && !inCustomDisplay && !skipLabelLatinRewrite {
+			rewritten = rewriteInlineStemLists(rewritten)
 		}
 
 		if line != rewritten {
@@ -241,7 +249,28 @@ func rewriteFile(path string, input string) (string, []rewriteChange) {
 		out.WriteString(suffix)
 	}
 
-	return out.String(), changes
+	rewrittenOutput := out.String()
+	circleListOutput := rewriteCircleListTrailingQuestions(rewrittenOutput)
+	if circleListOutput != rewrittenOutput {
+		changes = append(changes, rewriteChange{
+			kind:   "circlelist_trailing_question",
+			path:   path,
+			line:   1,
+			before: "trailing question inside circlelist item",
+			after:  "trailing question after circlelist",
+		})
+	}
+	movedOutput := rewriteProblemFigurePlacement(circleListOutput)
+	if movedOutput != circleListOutput {
+		changes = append(changes, rewriteChange{
+			kind:   "problem_figure_placement",
+			path:   path,
+			line:   1,
+			before: "condition figure before subquestions",
+			after:  "condition figure after subquestions",
+		})
+	}
+	return movedOutput, changes
 }
 
 var examDisplayCommands = []string{
@@ -583,6 +612,20 @@ func rewriteTextSegment(segment string, prior string, rewriteLabels bool, rewrit
 			}
 			continue
 		}
+		if enablePunctuation && (segment[i] == ':' || segment[i] == ';') &&
+			!(segment[i] == ':' && unicode.IsDigit(beforeNonSpace(prior+out.String())) && unicode.IsDigit(firstNonSpace(segment[i+1:]))) &&
+			shouldRewriteTextHalfwidthPunct(prior+out.String(), segment[i+1:]) {
+			if segment[i] == ':' {
+				out.WriteRune('：')
+			} else {
+				out.WriteRune('；')
+			}
+			i++
+			for i < len(segment) && (segment[i] == ' ' || segment[i] == '\t') {
+				i++
+			}
+			continue
+		}
 		if enableNegativeNumbers {
 			token, size, ok := readBareNegativeNumber(segment[i:])
 			if ok && canRewriteBareNegativeNumber(prior+out.String(), segment[i+size:]) {
@@ -635,6 +678,369 @@ func rewriteQuadrantFillSegment(segment string) string {
 	return head + tail
 }
 
+func rewriteInlineStemLists(line string) string {
+	if rewritten, ok := rewriteInlineSubquestionList(line); ok {
+		return rewritten
+	}
+	if rewritten, ok := rewriteInlineConditionList(line); ok {
+		return rewritten
+	}
+	return line
+}
+
+type inlineListMarker struct {
+	start int
+	end   int
+	num   int
+}
+
+func rewriteInlineSubquestionList(line string) (string, bool) {
+	if strings.Contains(line, `\begin{enumerate}`) ||
+		strings.Contains(line, `\begin{circlelist}`) ||
+		strings.Contains(line, `\choices`) ||
+		strings.Contains(line, `\choiceentry`) ||
+		strings.Contains(line, `\item`) {
+		return line, false
+	}
+	markers := collectOrderedMarkersOutsideMath(line)
+	markers = leadingSequentialMarkers(markers)
+	if !hasSequentialMarkers(markers) || !hasSubquestionCue(line, markers) {
+		return line, false
+	}
+	return buildEnumerateList(line, markers), true
+}
+
+func rewriteInlineConditionList(line string) (string, bool) {
+	if strings.Contains(line, `\begin{circlelist}`) ||
+		strings.Contains(line, `\begin{enumerate}`) ||
+		strings.Contains(line, `\choiceentry`) ||
+		strings.Contains(line, `\item`) {
+		return line, false
+	}
+	markers := collectCircledMarkersOutsideMath(line)
+	circledCount := len(markers)
+	if len(markers) < 2 && hasConditionCue(stripInlineMathForRewrite(line)) {
+		markers = collectOrderedMarkersOutsideMath(line)
+	}
+	markers = leadingSequentialMarkers(markers)
+	if !hasSequentialMarkers(markers) {
+		return line, false
+	}
+	plain := stripInlineMathForRewrite(line)
+	prefix := strings.TrimSpace(line[:markers[0].start])
+	if circledCount >= 2 {
+		if !hasConditionCue(plain) && !hasCircledListIntro(prefix) {
+			return line, false
+		}
+	} else if !hasConditionCue(plain) {
+		return line, false
+	}
+	return buildCircleList(line, markers), true
+}
+
+func buildEnumerateList(line string, markers []inlineListMarker) string {
+	prefix := strings.TrimRightFunc(line[:markers[0].start], unicode.IsSpace)
+	items, _ := listItemsAndSuffix(line, markers, false)
+	var parts []string
+	if prefix != "" {
+		parts = append(parts, prefix)
+	}
+	parts = append(parts, `\begin{enumerate}[label={（\arabic*）},itemsep=0.2em]`)
+	for _, item := range items {
+		parts = append(parts, `\item `+item)
+	}
+	parts = append(parts, `\end{enumerate}`)
+	return strings.Join(parts, "\n")
+}
+
+func buildCircleList(line string, markers []inlineListMarker) string {
+	prefix := strings.TrimRightFunc(line[:markers[0].start], unicode.IsSpace)
+	items, suffix := listItemsAndSuffix(line, markers, true)
+	var parts []string
+	if prefix != "" {
+		parts = append(parts, prefix)
+	}
+	parts = append(parts, `\begin{circlelist}`)
+	for _, item := range items {
+		parts = append(parts, `\item `+item)
+	}
+	parts = append(parts, `\end{circlelist}`)
+	if suffix != "" {
+		parts = append(parts, suffix)
+	}
+	return strings.Join(parts, "\n")
+}
+
+func listItemsAndSuffix(line string, markers []inlineListMarker, splitFinalQuestion bool) ([]string, string) {
+	items := make([]string, 0, len(markers))
+	suffix := ""
+	for i, marker := range markers {
+		end := len(line)
+		if i+1 < len(markers) {
+			end = markers[i+1].start
+		}
+		item := strings.TrimSpace(line[marker.end:end])
+		if splitFinalQuestion && i == len(markers)-1 {
+			var rest string
+			item, rest = splitConditionTrailingQuestion(item)
+			suffix = rest
+		}
+		items = append(items, item)
+	}
+	return items, suffix
+}
+
+func splitConditionTrailingQuestion(item string) (string, string) {
+	if !strings.Contains(item, `（\quad）`) && !strings.Contains(item, `(\quad)`) &&
+		!strings.Contains(item, `\fillinblank{}`) && !hasConditionTrailingQuestionCue(item) {
+		return strings.TrimSpace(item), ""
+	}
+	type splitPattern struct {
+		needle        string
+		keepInBodyLen int
+	}
+	patterns := []splitPattern{
+		{". 则", len(". ")},
+		{"。则", len("。")},
+		{". 那么", len(". ")},
+		{"。那么", len("。")},
+		{". 记", len(". ")},
+		{"。记", len("。")},
+		{". 若", len(". ")},
+		{"。若", len("。")},
+		{". 其中", len(". ")},
+		{"。其中", len("。")},
+		{"，则", len("，")},
+		{"，那么", len("，")},
+		{"；则", len("；")},
+		{"; 则", len("; ")},
+		{"；记", len("；")},
+		{"; 记", len("; ")},
+		{". 求", len(". ")},
+		{"。求", len("。")},
+		{". 问", len(". ")},
+		{"。问", len("。")},
+		{" 中，", 0},
+		{"中，", 0},
+		{" 那么", len(" ")},
+		{" 则", len(" ")},
+	}
+	best := -1
+	bestPattern := splitPattern{}
+	for _, pattern := range patterns {
+		pos := strings.Index(item, pattern.needle)
+		if pos < 0 {
+			continue
+		}
+		if best < 0 || pos < best {
+			best = pos
+			bestPattern = pattern
+		}
+	}
+	if best < 0 {
+		return strings.TrimSpace(item), ""
+	}
+	bodyEnd := best + bestPattern.keepInBodyLen
+	return strings.TrimSpace(item[:bodyEnd]), strings.TrimSpace(item[bodyEnd:])
+}
+
+func hasConditionTrailingQuestionCue(item string) bool {
+	for _, cue := range []string{
+		". 求", "。求", ". 问", "。问", ". 那么", "。那么", "，那么", ". 则", "。则",
+		". 记", "。记", "；记", "; 记", ". 若", "。若", ". 其中", "。其中", " 中，", "中，",
+	} {
+		if strings.Contains(item, cue) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasSequentialMarkers(markers []inlineListMarker) bool {
+	if len(markers) < 2 || markers[0].num != 1 {
+		return false
+	}
+	for i, marker := range markers {
+		if marker.num != i+1 {
+			return false
+		}
+	}
+	return true
+}
+
+func leadingSequentialMarkers(markers []inlineListMarker) []inlineListMarker {
+	if len(markers) == 0 || markers[0].num != 1 {
+		return markers
+	}
+	end := 1
+	for end < len(markers) && markers[end].num == end+1 {
+		end++
+	}
+	return markers[:end]
+}
+
+func hasSubquestionCue(line string, markers []inlineListMarker) bool {
+	prefix := strings.TrimSpace(line[:markers[0].start])
+	for _, cue := range []string{"求", "证明", "求证", "写出", "计算", "判断", "作", "问", "试问", "当", "若", "设", "在"} {
+		if strings.HasSuffix(prefix, cue) || strings.HasSuffix(prefix, cue+"：") || strings.HasSuffix(prefix, cue+":") {
+			return true
+		}
+		for i, marker := range markers {
+			end := len(line)
+			if i+1 < len(markers) {
+				end = markers[i+1].start
+			}
+			item := strings.TrimSpace(line[marker.end:end])
+			if strings.HasPrefix(item, cue) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func collectOrderedMarkersOutsideMath(line string) []inlineListMarker {
+	var markers []inlineListMarker
+	scanOutsideMathRanges(line, func(start int, end int) {
+		for i := start; i < end; {
+			num, size, ok := readOrderedListMarker(line[i:end])
+			if ok {
+				markers = append(markers, inlineListMarker{start: i, end: i + size, num: num})
+				i += size
+				continue
+			}
+			_, runeSize := utf8.DecodeRuneInString(line[i:end])
+			i += runeSize
+		}
+	})
+	return markers
+}
+
+func collectCircledMarkersOutsideMath(line string) []inlineListMarker {
+	var markers []inlineListMarker
+	scanOutsideMathRanges(line, func(start int, end int) {
+		for i := start; i < end; {
+			num, size, ok := readCircledListMarker(line[i:end])
+			if ok {
+				markers = append(markers, inlineListMarker{start: i, end: i + size, num: num})
+				i += size
+				continue
+			}
+			_, runeSize := utf8.DecodeRuneInString(line[i:end])
+			i += runeSize
+		}
+	})
+	return markers
+}
+
+func scanOutsideMathRanges(line string, onRange func(start int, end int)) {
+	mode := mathNone
+	for i := 0; i < len(line); {
+		if mode != mathNone {
+			next, ok := findMathEnd(line[i:], mode)
+			if !ok {
+				return
+			}
+			i += next
+			mode = mathNone
+			continue
+		}
+		nextMath, nextMode, openingLen := findMathStart(line[i:])
+		if nextMath == 0 {
+			if openingLen <= 0 {
+				return
+			}
+			i += openingLen
+			mode = nextMode
+			continue
+		}
+		if nextMath > 0 {
+			onRange(i, i+nextMath)
+			i += nextMath
+			continue
+		}
+		onRange(i, len(line))
+		return
+	}
+}
+
+func readOrderedListMarker(s string) (int, int, bool) {
+	if strings.HasPrefix(s, "（") {
+		if num, size, ok := readDigitsBeforeClose(s[len("（"):], "）"); ok {
+			return num, len("（") + size + len("）"), true
+		}
+	}
+	if strings.HasPrefix(s, "(") {
+		if num, size, ok := readDigitsBeforeClose(s[1:], ")"); ok {
+			return num, 1 + size + 1, true
+		}
+	}
+	if len(s) >= 2 && isASCIIDigit(s[0]) {
+		i := 1
+		for i < len(s) && isASCIIDigit(s[i]) {
+			i++
+		}
+		if strings.HasPrefix(s[i:], "）") {
+			num, err := strconv.Atoi(s[:i])
+			return num, i + len("）"), err == nil
+		}
+		if strings.HasPrefix(s[i:], ")") {
+			num, err := strconv.Atoi(s[:i])
+			return num, i + 1, err == nil
+		}
+	}
+	return 0, 0, false
+}
+
+func readDigitsBeforeClose(s string, close string) (int, int, bool) {
+	i := 0
+	for i < len(s) && isASCIIDigit(s[i]) {
+		i++
+	}
+	if i == 0 || !strings.HasPrefix(s[i:], close) {
+		return 0, 0, false
+	}
+	num, err := strconv.Atoi(s[:i])
+	return num, i, err == nil
+}
+
+func readCircledListMarker(s string) (int, int, bool) {
+	if strings.HasPrefix(s, `\circled{`) {
+		start := len(`\circled{`)
+		i := start
+		for i < len(s) && isASCIIDigit(s[i]) {
+			i++
+		}
+		if i > start && i < len(s) && s[i] == '}' {
+			num, err := strconv.Atoi(s[start:i])
+			return num, i + 1, err == nil
+		}
+	}
+	r, size := utf8.DecodeRuneInString(s)
+	switch r {
+	case '①':
+		return 1, size, true
+	case '②':
+		return 2, size, true
+	case '③':
+		return 3, size, true
+	case '④':
+		return 4, size, true
+	case '⑤':
+		return 5, size, true
+	default:
+		return 0, 0, false
+	}
+}
+
+func stripInlineMathForRewrite(line string) string {
+	var out strings.Builder
+	scanOutsideMathRanges(line, func(start int, end int) {
+		out.WriteString(line[start:end])
+	})
+	return out.String()
+}
+
 func splitAtComment(s string) (string, string) {
 	for i := 0; i < len(s); i++ {
 		if s[i] == '%' && !isEscaped(s, i) {
@@ -642,6 +1048,45 @@ func splitAtComment(s string) (string, string) {
 		}
 	}
 	return s, ""
+}
+
+func hasConditionCue(s string) bool {
+	for _, cue := range []string{"下列命题", "下列条件", "下列结论", "下列说法", "以下命题", "以下条件", "以下结论", "有下列", "有以下", "有如下", "满足：", "满足:", "满足下列", "满足以下", "给出下列", "给出以下", "给出如下"} {
+		if strings.Contains(s, cue) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasCircledListIntro(prefix string) bool {
+	if strings.Contains(prefix, "编号为") || strings.Contains(prefix, "记为") || strings.Contains(prefix, "表示为") {
+		return false
+	}
+	return strings.HasSuffix(prefix, "：") || strings.HasSuffix(prefix, ":")
+}
+
+func shouldRewriteTextHalfwidthPunct(prior string, after string) bool {
+	trimmedPrior := strings.TrimRightFunc(prior, unicode.IsSpace)
+	if inLatexOptionList(trimmedPrior) || inLikelyFilePathArgument(trimmedPrior) {
+		return false
+	}
+	prev := beforeNonSpace(prior)
+	next := firstNonSpace(after)
+	if prev == 0 || next == 0 {
+		return false
+	}
+	trimmedAfter := strings.TrimLeftFunc(after, unicode.IsSpace)
+	if prev == '\\' || (next == '\\' && !strings.HasPrefix(trimmedAfter, `\circled{`)) {
+		return false
+	}
+	if containsHan(lastRunes(prior, 12)) || containsHan(firstRunes(after, 12)) {
+		return true
+	}
+	if strings.HasSuffix(trimmedPrior, `\)`) || strings.HasPrefix(trimmedAfter, `\(`) {
+		return true
+	}
+	return isCJKPunctuation(prev) || isCJKPunctuation(next)
 }
 
 func shouldRewriteTextComma(prior string, after string) bool {
@@ -816,6 +1261,19 @@ func latinRewriteAllowed(line string, zone rewriteZone) bool {
 		return false
 	}
 	return true
+}
+
+func isLikelyTikzCommandLine(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	for _, prefix := range []string{
+		`\draw`, `\node`, `\coordinate`, `\path`, `\fill`, `\filldraw`,
+		`\foreach`, `\addplot`, `\tkz`, `\ps`, `\clip`, `\shade`,
+	} {
+		if strings.HasPrefix(trimmed, prefix) {
+			return true
+		}
+	}
+	return strings.Contains(trimmed, `\begin{tikzpicture}`) || strings.Contains(trimmed, `\end{tikzpicture}`)
 }
 
 func texCommandSize(s string) int {
@@ -1351,6 +1809,238 @@ func findAnyEnvEnd(s string) (int, bool) {
 	return best + len(bestEnd), true
 }
 
+func rewriteCircleListTrailingQuestions(input string) string {
+	lines := strings.SplitAfter(input, "\n")
+	insertAfter := map[int][]string{}
+	changed := false
+	for i := 0; i < len(lines); i++ {
+		if !strings.HasPrefix(strings.TrimSpace(lines[i]), `\begin{circlelist}`) {
+			continue
+		}
+		end := i + 1
+		for end < len(lines) && !strings.HasPrefix(strings.TrimSpace(lines[end]), `\end{circlelist}`) {
+			end++
+		}
+		if end >= len(lines) {
+			continue
+		}
+		for j := i + 1; j < end; j++ {
+			lineNoNL, nl := trimTrailingNewline(lines[j])
+			indentLen := len(lineNoNL) - len(strings.TrimLeft(lineNoNL, " \t"))
+			indent := lineNoNL[:indentLen]
+			trimmed := strings.TrimSpace(lineNoNL)
+			if !strings.HasPrefix(trimmed, `\item `) {
+				continue
+			}
+			item := strings.TrimSpace(strings.TrimPrefix(trimmed, `\item `))
+			body, suffix := splitConditionTrailingQuestion(item)
+			if suffix == "" {
+				continue
+			}
+			lines[j] = indent + `\item ` + body + nl
+			insertAfter[end] = append(insertAfter[end], indent+suffix+nl)
+			changed = true
+		}
+		i = end
+	}
+	if !changed {
+		return input
+	}
+	var out strings.Builder
+	for i, line := range lines {
+		out.WriteString(line)
+		for _, extra := range insertAfter[i] {
+			out.WriteString(extra)
+		}
+	}
+	return out.String()
+}
+
+func trimTrailingNewline(line string) (string, string) {
+	if strings.HasSuffix(line, "\n") {
+		return strings.TrimSuffix(line, "\n"), "\n"
+	}
+	return line, ""
+}
+
+func rewriteProblemFigurePlacement(input string) string {
+	lines := strings.SplitAfter(input, "\n")
+	var out []string
+	changed := false
+	for i := 0; i < len(lines); {
+		trimmed := strings.TrimSpace(lines[i])
+		if strings.HasPrefix(trimmed, `\begin{problem}`) {
+			end := i + 1
+			for end < len(lines) && !strings.HasPrefix(strings.TrimSpace(lines[end]), `\end{problem}`) {
+				end++
+			}
+			if end < len(lines) {
+				end++
+			}
+			block, ok := rewriteProblemFigureBlock(lines[i:end])
+			if ok {
+				changed = true
+			}
+			out = append(out, block...)
+			i = end
+			continue
+		}
+		if isProblemCommandLine(trimmed) {
+			end := i + 1
+			for end < len(lines) && !isProblemCommandBoundary(strings.TrimSpace(lines[end])) {
+				end++
+			}
+			block, ok := rewriteProblemFigureBlock(lines[i:end])
+			if ok {
+				changed = true
+			}
+			out = append(out, block...)
+			i = end
+			continue
+		}
+		out = append(out, lines[i])
+		i++
+	}
+	if !changed {
+		return input
+	}
+	return strings.Join(out, "")
+}
+
+func isProblemCommandLine(trimmed string) bool {
+	return trimmed == `\problem` || strings.HasPrefix(trimmed, `\problem `)
+}
+
+func isProblemCommandBoundary(trimmed string) bool {
+	return isProblemCommandLine(trimmed) ||
+		strings.HasPrefix(trimmed, `\begin{problem}`) ||
+		strings.HasPrefix(trimmed, `\section`) ||
+		strings.HasPrefix(trimmed, `\chapter`) ||
+		strings.HasPrefix(trimmed, `\begin{answer}`) ||
+		strings.HasPrefix(trimmed, `\answer{`) ||
+		strings.HasPrefix(trimmed, `\begin{solution}`) ||
+		strings.HasPrefix(trimmed, `\solution{`)
+}
+
+func rewriteProblemFigureBlock(block []string) ([]string, bool) {
+	firstEnumerate := -1
+	firstChoices := -1
+	for i, line := range block {
+		trimmed := strings.TrimSpace(line)
+		if firstEnumerate < 0 && strings.HasPrefix(trimmed, `\begin{enumerate}`) {
+			firstEnumerate = i
+		}
+		if firstChoices < 0 && strings.HasPrefix(trimmed, `\choices`) {
+			firstChoices = i
+		}
+	}
+	if firstEnumerate >= 0 && firstChoices >= 0 && firstChoices < firstEnumerate {
+		return block, false
+	}
+
+	var kept []string
+	var moved [][]string
+	sawText := false
+	for i := 0; i < len(block); {
+		moveBeforeEnumerate := firstEnumerate >= 0 && i < firstEnumerate
+		moveLeadingFigure := firstEnumerate < 0 && !sawText
+		if moveBeforeEnumerate || moveLeadingFigure {
+			if end, ok := figureBlockEnd(block, i); ok {
+				moved = append(moved, append([]string(nil), block[i:end]...))
+				i = end
+				for i < len(block) && isBlankLine(block[i]) && len(kept) > 0 && isBlankLine(kept[len(kept)-1]) {
+					i++
+				}
+				continue
+			}
+		}
+		if !sawText && !isBlankLine(block[i]) && !isProblemStructuralLine(block[i]) {
+			sawText = true
+		}
+		kept = append(kept, block[i])
+		i++
+	}
+	if len(moved) == 0 {
+		return block, false
+	}
+
+	insert := len(kept)
+	for i, line := range kept {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, `\choices`) ||
+			strings.HasPrefix(trimmed, `\begin{answer}`) || strings.HasPrefix(trimmed, `\answer{`) ||
+			strings.HasPrefix(trimmed, `\begin{solution}`) || strings.HasPrefix(trimmed, `\solution{`) ||
+			strings.HasPrefix(trimmed, `\end{problem}`) {
+			insert = i
+			break
+		}
+	}
+
+	var out []string
+	out = append(out, kept[:insert]...)
+	if len(out) > 0 && !isBlankLine(out[len(out)-1]) {
+		out = append(out, "\n")
+	}
+	for i, block := range moved {
+		if i > 0 && len(out) > 0 && !isBlankLine(out[len(out)-1]) {
+			out = append(out, "\n")
+		}
+		out = append(out, block...)
+	}
+	out = append(out, kept[insert:]...)
+	return out, true
+}
+
+func isProblemStructuralLine(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	return strings.HasPrefix(trimmed, `\begin{problem}`) ||
+		strings.HasPrefix(trimmed, `\end{problem}`) ||
+		isProblemCommandLine(trimmed)
+}
+
+func figureBlockEnd(lines []string, start int) (int, bool) {
+	trimmed := strings.TrimSpace(lines[start])
+	if startsWithMovableFigureCommand(trimmed) {
+		return start + 1, true
+	}
+	if trimmed != `\begin{center}` {
+		return 0, false
+	}
+	hasFigure := false
+	for i := start + 1; i < len(lines); i++ {
+		inner := strings.TrimSpace(lines[i])
+		if startsWithMovableFigureCommand(inner) {
+			hasFigure = true
+		}
+		if inner == `\end{center}` {
+			if hasFigure {
+				return i + 1, true
+			}
+			return 0, false
+		}
+	}
+	return 0, false
+}
+
+func startsWithMovableFigureCommand(line string) bool {
+	for _, prefix := range []string{
+		`\bitmapfigure`,
+		`\bitmapinclude`,
+		`\includegraphics`,
+		`\originalincludegraphics`,
+		`\makebox`,
+	} {
+		if strings.HasPrefix(line, prefix) && (strings.Contains(line, `includegraphics`) || strings.Contains(line, `bitmap`)) {
+			return true
+		}
+	}
+	return false
+}
+
+func isBlankLine(line string) bool {
+	return strings.TrimSpace(line) == ""
+}
+
 func classifyChange(before, after string) string {
 	if containsExamDisplayCommand(before) || (strings.Contains(before, `\(`) && strings.Count(after, `\(`) < strings.Count(before, `\(`)) {
 		return "custom_display_math_cleanup"
@@ -1360,6 +2050,13 @@ func classifyChange(before, after string) string {
 	}
 	if strings.Contains(before, ",") && strings.Contains(after, "，") {
 		return "text_fullwidth_comma"
+	}
+	if (strings.Contains(before, ":") && strings.Contains(after, "：")) ||
+		(strings.Contains(before, ";") && strings.Contains(after, "；")) {
+		return "text_fullwidth_punct"
+	}
+	if strings.Contains(after, `\begin{enumerate}`) || strings.Contains(after, `\begin{circlelist}`) {
+		return "inline_list_structure"
 	}
 	if rewriteQuadrantFillSegment(before) != before {
 		return "quadrant_fill_position"

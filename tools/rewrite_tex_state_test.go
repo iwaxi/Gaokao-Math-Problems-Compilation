@@ -278,6 +278,294 @@ func TestRewriteTextCommaBeforeNextMathSegment(t *testing.T) {
 	}
 }
 
+func TestRewriteTextColonAndSemicolonOutsideMath(t *testing.T) {
+	oldPunctuation := enablePunctuation
+	defer func() { enablePunctuation = oldPunctuation }()
+	enablePunctuation = true
+
+	mode := mathNone
+	got := rewriteLineOutsideMath(`求: 证明结论; 并求 \(A:B\).`, &mode, false, false)
+	want := `求：证明结论；并求 \(A:B\).`
+	if got != want {
+		t.Fatalf("rewriteLineOutsideMath punct = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteTextColonKeepsClockTime(t *testing.T) {
+	oldPunctuation := enablePunctuation
+	defer func() { enablePunctuation = oldPunctuation }()
+	enablePunctuation = true
+
+	mode := mathNone
+	line := `该物体在 10:00 到 14:00 之间温度最高.`
+	if got := rewriteLineOutsideMath(line, &mode, false, false); got != line {
+		t.Fatalf("rewriteLineOutsideMath clock time = %q, want unchanged", got)
+	}
+}
+
+func TestRewriteInlineSubquestionsInProblemStem(t *testing.T) {
+	oldPunctuation := enablePunctuation
+	oldLabels := enableLabels
+	defer func() {
+		enablePunctuation = oldPunctuation
+		enableLabels = oldLabels
+	}()
+	enablePunctuation = true
+	enableLabels = true
+
+	input := "\\begin{problem}\n" +
+		"已知函数 \\(f(x)\\). 求: (1) 证明单调性; (2) 求零点.\n" +
+		"\\end{problem}\n"
+	got, _ := rewriteFile("content/2099/sample.tex", input)
+	want := "\\begin{problem}\n" +
+		"已知函数 \\(f(x)\\). 求：\n" +
+		"\\begin{enumerate}[label={（\\arabic*）},itemsep=0.2em]\n" +
+		"\\item 证明单调性；\n" +
+		"\\item 求零点.\n" +
+		"\\end{enumerate}\n" +
+		"\\end{problem}\n"
+	if got != want {
+		t.Fatalf("rewriteFile inline subquestions = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteInlineSubquestionsIgnoresLaterReferences(t *testing.T) {
+	oldPunctuation := enablePunctuation
+	oldLabels := enableLabels
+	defer func() {
+		enablePunctuation = oldPunctuation
+		enableLabels = oldLabels
+	}()
+	enablePunctuation = true
+	enableLabels = true
+
+	input := "\\begin{problem}\n" +
+		"已知函数. (1) 当 \\(a=1\\) 时求值；(2) 若恒成立求范围；(3) 在 (2) 的条件下求最值.\n" +
+		"\\end{problem}\n"
+	got, _ := rewriteFile("content/2099/sample.tex", input)
+	want := "\\begin{problem}\n" +
+		"已知函数.\n" +
+		"\\begin{enumerate}[label={（\\arabic*）},itemsep=0.2em]\n" +
+		"\\item 当 \\(a=1\\) 时求值；\n" +
+		"\\item 若恒成立求范围；\n" +
+		"\\item 在 （2） 的条件下求最值.\n" +
+		"\\end{enumerate}\n" +
+		"\\end{problem}\n"
+	if got != want {
+		t.Fatalf("rewriteFile inline subquestions with references = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteInlineConditionListInProblemStem(t *testing.T) {
+	oldPunctuation := enablePunctuation
+	oldLabels := enableLabels
+	defer func() {
+		enablePunctuation = oldPunctuation
+		enableLabels = oldLabels
+	}()
+	enablePunctuation = true
+	enableLabels = true
+
+	input := "\\begin{problem}\n" +
+		"给出下列命题: \\circled{1} 正确; \\circled{2} 错误. 则正确的是（\\quad）\n" +
+		"\\end{problem}\n"
+	got, _ := rewriteFile("content/2099/sample.tex", input)
+	want := "\\begin{problem}\n" +
+		"给出下列命题：\n" +
+		"\\begin{circlelist}\n" +
+		"\\item 正确；\n" +
+		"\\item 错误.\n" +
+		"\\end{circlelist}\n" +
+		"则正确的是（\\quad）\n" +
+		"\\end{problem}\n"
+	if got != want {
+		t.Fatalf("rewriteFile inline conditions = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteInlineConditionListKeepsChoiceEntry(t *testing.T) {
+	input := "\\begin{problem}\n" +
+		"\\choices\n" +
+		"\\choiceentry{E}{\\circled{1}与\\circled{2}中至少有一个既不是奇函数也不是偶函数}\n" +
+		"\\end{problem}\n"
+	got, _ := rewriteFile("content/2099/sample.tex", input)
+	if got != input {
+		t.Fatalf("rewriteFile choiceentry condition markers = %q, want unchanged", got)
+	}
+}
+
+func TestRewriteInlineConditionListSplitsTrailingQuestion(t *testing.T) {
+	input := "\\begin{problem}\n" +
+		"设圆满足：\\circled{1} 截弦长为 2；\\circled{2} 圆心到直线距离为 1. 求该圆的方程.\n" +
+		"\\end{problem}\n"
+	got, _ := rewriteFile("content/2099/sample.tex", input)
+	want := "\\begin{problem}\n" +
+		"设圆满足：\n" +
+		"\\begin{circlelist}\n" +
+		"\\item 截弦长为 2；\n" +
+		"\\item 圆心到直线距离为 1.\n" +
+		"\\end{circlelist}\n" +
+		"求该圆的方程.\n" +
+		"\\end{problem}\n"
+	if got != want {
+		t.Fatalf("rewriteFile condition trailing question = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteInlineConditionListRequiresListContext(t *testing.T) {
+	input := "\\begin{problem}\n" +
+		"现打算用编号为 \\circled{1}、\\circled{2}、\\circled{3} 的仓库存放产品，则方法数为（\\quad）\n" +
+		"\\end{problem}\n"
+	got, _ := rewriteFile("content/2099/sample.tex", input)
+	if got != input {
+		t.Fatalf("rewriteFile circled identifiers = %q, want unchanged", got)
+	}
+}
+
+func TestRewriteInlineConditionListSplitsAfterLastSentence(t *testing.T) {
+	input := "\\begin{problem}\n" +
+		"有三种盖法：\\circled{1} 单向；\\circled{2} 双向；\\circled{3} 四向。记面积分别为 \\(P_1\\)、\\(P_2\\)、\\(P_3\\)，则（\\quad）\n" +
+		"\\end{problem}\n"
+	got, _ := rewriteFile("content/2099/sample.tex", input)
+	want := "\\begin{problem}\n" +
+		"有三种盖法：\n" +
+		"\\begin{circlelist}\n" +
+		"\\item 单向；\n" +
+		"\\item 双向；\n" +
+		"\\item 四向。\n" +
+		"\\end{circlelist}\n" +
+		"记面积分别为 \\(P_1\\)、\\(P_2\\)、\\(P_3\\)，则（\\quad）\n" +
+		"\\end{problem}\n"
+	if got != want {
+		t.Fatalf("rewriteFile condition final sentence = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteInlineConditionListSplitsCommaThen(t *testing.T) {
+	input := "\\begin{problem}\n" +
+		"如果函数满足：（1）条件甲；（2）条件乙，那么称它为好函数.\n" +
+		"\\end{problem}\n"
+	got, _ := rewriteFile("content/2099/sample.tex", input)
+	want := "\\begin{problem}\n" +
+		"如果函数满足：\n" +
+		"\\begin{circlelist}\n" +
+		"\\item 条件甲；\n" +
+		"\\item 条件乙，\n" +
+		"\\end{circlelist}\n" +
+		"那么称它为好函数.\n" +
+		"\\end{problem}\n"
+	if got != want {
+		t.Fatalf("rewriteFile condition comma then = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteExistingCircleListTrailingQuestion(t *testing.T) {
+	input := "\\begin{problem}\n" +
+		"条件如下：\n" +
+		"\\begin{circlelist}\n" +
+		"\\item 条件甲；\n" +
+		"\\item 条件乙，那么称它为好函数.\n" +
+		"\\end{circlelist}\n" +
+		"\\end{problem}\n"
+	got, _ := rewriteFile("content/2099/sample.tex", input)
+	want := "\\begin{problem}\n" +
+		"条件如下：\n" +
+		"\\begin{circlelist}\n" +
+		"\\item 条件甲；\n" +
+		"\\item 条件乙，\n" +
+		"\\end{circlelist}\n" +
+		"那么称它为好函数.\n" +
+		"\\end{problem}\n"
+	if got != want {
+		t.Fatalf("rewriteFile existing circlelist trailing question = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteExistingCircleListTrailingJi(t *testing.T) {
+	input := "\\begin{problem}\n" +
+		"包括两部分：\n" +
+		"\\begin{circlelist}\n" +
+		"\\item 甲；\n" +
+		"\\item 乙；记总量为 \\(y\\).\n" +
+		"\\end{circlelist}\n" +
+		"\\end{problem}\n"
+	got, _ := rewriteFile("content/2099/sample.tex", input)
+	want := "\\begin{problem}\n" +
+		"包括两部分：\n" +
+		"\\begin{circlelist}\n" +
+		"\\item 甲；\n" +
+		"\\item 乙；\n" +
+		"\\end{circlelist}\n" +
+		"记总量为 \\(y\\).\n" +
+		"\\end{problem}\n"
+	if got != want {
+		t.Fatalf("rewriteFile existing circlelist trailing ji = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteProblemConditionFigureAfterSubquestions(t *testing.T) {
+	input := "\\begin{problem}\n" +
+		"如图，在四棱柱中，求证.\n\n" +
+		"\\bitmapfigure[max width=0.6\\linewidth]{img/bad.png}\n\n" +
+		"\\begin{enumerate}[label={（\\arabic*）},itemsep=0.2em]\n" +
+		"\\item 证明结论；\n" +
+		"\\item 求角度.\n" +
+		"\\end{enumerate}\n" +
+		"\\end{problem}\n"
+	got, _ := rewriteFile("content/2099/sample.tex", input)
+	want := "\\begin{problem}\n" +
+		"如图，在四棱柱中，求证.\n\n" +
+		"\\begin{enumerate}[label={（\\arabic*）},itemsep=0.2em]\n" +
+		"\\item 证明结论；\n" +
+		"\\item 求角度.\n" +
+		"\\end{enumerate}\n\n" +
+		"\\bitmapfigure[max width=0.6\\linewidth]{img/bad.png}\n" +
+		"\\end{problem}\n"
+	if got != want {
+		t.Fatalf("rewriteFile condition figure placement = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteLeadingFigureAfterProblemText(t *testing.T) {
+	input := "\\begin{problem}\n" +
+		"\\bitmapfigure[max width=0.6\\linewidth]{img/bad.png}\n\n" +
+		"如图所示，输出值为 \\fillinblank{}.\n" +
+		"\\end{problem}\n"
+	got, _ := rewriteFile("content/2099/sample.tex", input)
+	want := "\\begin{problem}\n\n" +
+		"如图所示，输出值为 \\fillinblank{}.\n\n" +
+		"\\bitmapfigure[max width=0.6\\linewidth]{img/bad.png}\n" +
+		"\\end{problem}\n"
+	if got != want {
+		t.Fatalf("rewriteFile leading figure placement = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteProblemMacroConditionFigureAfterSubquestions(t *testing.T) {
+	input := "\\problem\n" +
+		"如图，填写表格.\n\n" +
+		"\\bitmapfigure[max width=0.6\\linewidth]{img/bad.png}\n\n" +
+		"\\begin{enumerate}[label={（\\arabic*）},itemsep=0.2em]\n" +
+		"\\item 填频率；\n" +
+		"\\item 求概率.\n" +
+		"\\end{enumerate}\n" +
+		"\\problem\n" +
+		"下一题.\n"
+	got, _ := rewriteFile("content/2099/sample.tex", input)
+	want := "\\problem\n" +
+		"如图，填写表格.\n\n" +
+		"\\begin{enumerate}[label={（\\arabic*）},itemsep=0.2em]\n" +
+		"\\item 填频率；\n" +
+		"\\item 求概率.\n" +
+		"\\end{enumerate}\n\n" +
+		"\\bitmapfigure[max width=0.6\\linewidth]{img/bad.png}\n" +
+		"\\problem\n" +
+		"下一题.\n"
+	if got != want {
+		t.Fatalf("rewriteFile problem macro figure placement = %q, want %q", got, want)
+	}
+}
+
 func TestRewriteTextCommaSkipsLatexOptionsAndPaths(t *testing.T) {
 	oldPunctuation := enablePunctuation
 	defer func() { enablePunctuation = oldPunctuation }()
