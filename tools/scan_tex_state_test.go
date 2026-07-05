@@ -141,6 +141,10 @@ func TestFindNakedLatinTokensSkipsFalsePositives(t *testing.T) {
 			line: `其中 \(X\geqslant5\) 为标准 A，\(X\geqslant3\) 为标准 B.`,
 		},
 		{
+			name: "material text labels",
+			line: `某企业生产甲、乙两种产品均需用 A、B 两种原料.`,
+		},
+		{
 			name: "choice branch with preposition",
 			line: `对于 A，因为函数单调递增，故 A 有可能.`,
 		},
@@ -686,6 +690,36 @@ func TestScanFileReportsInlineTexDrawingEnvironment(t *testing.T) {
 	}
 	if drawingHits[0].line != 3 {
 		t.Fatalf("inline tex drawing line = %d, want 3", drawingHits[0].line)
+	}
+}
+
+func TestScanFileReportsTextWrappedNumericInterval(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sample.tex")
+	input := "\\begin{problem}\n" +
+		"相关系数在（\\( -1,0 \\)）、（\\( 0,1 \\)）、（\\( 1,2 \\)）哪个区间内？\n" +
+		"正确写法为 \\((-1,0)\\)、\\((0,1)\\)、\\((1,2)\\).\n" +
+		"\\end{problem}\n"
+	if err := os.WriteFile(path, []byte(input), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	var hits []hit
+	if err := scanFile(path, &hits); err != nil {
+		t.Fatal(err)
+	}
+
+	var intervalHits []hit
+	for _, h := range hits {
+		if h.category == "text_wrapped_numeric_interval" {
+			intervalHits = append(intervalHits, h)
+		}
+	}
+	if len(intervalHits) != 1 {
+		t.Fatalf("text_wrapped_numeric_interval hits = %#v, want exactly one", intervalHits)
+	}
+	if intervalHits[0].line != 2 {
+		t.Fatalf("text-wrapped interval hit line = %d, want 2", intervalHits[0].line)
 	}
 }
 

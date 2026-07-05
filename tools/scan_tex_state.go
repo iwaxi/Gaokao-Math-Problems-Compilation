@@ -565,6 +565,9 @@ func scanStem(path string, lineNo int, stem string, fullLine string, hits *[]hit
 	if !layoutLine && containsChineseFullStopOutsideMath(stem, textMode) {
 		addHit(hits, "chinese_full_stop", path, lineNo, fullLine)
 	}
+	if !layoutLine && containsTextWrappedNumericInterval(stem) {
+		addHit(hits, "text_wrapped_numeric_interval", path, lineNo, fullLine)
+	}
 	if containsQuadrantFillLayout(stem) {
 		addHit(hits, "quadrant_fill_layout", path, lineNo, fullLine)
 	}
@@ -641,6 +644,9 @@ func scanAnswer(path string, lineNo int, line string, hits *[]hit) {
 	if containsNumberUnitWithoutSpace(line) {
 		addHit(hits, "number_unit_without_space_answer", path, lineNo, line)
 	}
+	if containsTextWrappedNumericInterval(line) {
+		addHit(hits, "text_wrapped_numeric_interval_answer", path, lineNo, line)
+	}
 	mode := mathNone
 	if containsChineseFullStopOutsideMath(line, &mode) {
 		addHit(hits, "chinese_full_stop_answer", path, lineNo, line)
@@ -665,6 +671,9 @@ func scanChoice(path string, lineNo int, line string, hits *[]hit, textMode *mat
 	}
 	if !layoutLine && containsChineseFullStopOutsideMath(line, textMode) {
 		addHit(hits, "chinese_full_stop_choice", path, lineNo, line)
+	}
+	if !layoutLine && containsTextWrappedNumericInterval(line) {
+		addHit(hits, "text_wrapped_numeric_interval_choice", path, lineNo, line)
 	}
 	if !layoutLine && containsBareNegativeNumberOutsideMath(line, textMode) {
 		addHit(hits, "bare_negative_number_choice", path, lineNo, line)
@@ -696,6 +705,9 @@ func scanSolution(path string, lineNo int, line string, hits *[]hit, mode *mathM
 	}
 	if !layoutLine && containsChineseFullStopOutsideMath(line, textMode) {
 		addHit(hits, "chinese_full_stop_solution", path, lineNo, line)
+	}
+	if !layoutLine && containsTextWrappedNumericInterval(line) {
+		addHit(hits, "text_wrapped_numeric_interval_solution", path, lineNo, line)
 	}
 	if containsQuadrantFillLayout(line) {
 		addHit(hits, "quadrant_fill_layout_solution", path, lineNo, line)
@@ -1294,6 +1306,18 @@ var fillBlankSpacingPattern = regexp.MustCompile(`(?:\\hfill[ \t　]*|[ \t　]+)
 
 func containsFillBlankSpacing(s string) bool {
 	return fillBlankSpacingPattern.MatchString(s)
+}
+
+const numericIntervalEndpointPattern = `(?:[-+]?\d+(?:\.\d+)?|[-+]?\\infty)`
+
+var textWrappedInlineNumericIntervalPattern = regexp.MustCompile(`（[ \t　]*\\\([ \t　]*` + numericIntervalEndpointPattern + `[ \t　]*,[ \t　]*` + numericIntervalEndpointPattern + `[ \t　]*\\\)[ \t　]*）`)
+var textWrappedPlainNumericIntervalPattern = regexp.MustCompile(`（[ \t　]*` + numericIntervalEndpointPattern + `[ \t　]*,[ \t　]*` + numericIntervalEndpointPattern + `[ \t　]*）`)
+
+func containsTextWrappedNumericInterval(s string) bool {
+	if textWrappedInlineNumericIntervalPattern.MatchString(s) {
+		return true
+	}
+	return textWrappedPlainNumericIntervalPattern.MatchString(stripInlineMath(s))
 }
 
 func containsInlineLimWithoutDisplaystyle(s string) bool {
@@ -2379,7 +2403,7 @@ func looksLikeNonMathTextLabel(prior string, after string, token string) bool {
 		return false
 	}
 	window := lastRunes(prior, 8) + firstRunes(after, 12)
-	for _, cue := range []string{"中学", "学校", "两校", "标准"} {
+	for _, cue := range []string{"中学", "学校", "两校", "标准", "原料", "品种", "方案", "班级", "组别", "图号"} {
 		if strings.Contains(window, cue) {
 			return true
 		}
@@ -2844,6 +2868,7 @@ func hitZone(category string) string {
 		strings.Contains(category, "fill") ||
 		strings.Contains(category, "unit") ||
 		strings.Contains(category, "axis") ||
+		strings.Contains(category, "interval") ||
 		strings.Contains(category, "latin") ||
 		strings.Contains(category, "lim") ||
 		strings.Contains(category, "condition") ||
