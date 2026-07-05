@@ -58,6 +58,13 @@ type problemFigureState struct {
 	pendingFigures []hit
 }
 
+type fillblankProblemState struct {
+	active  bool
+	start   int
+	hasFill bool
+	text    strings.Builder
+}
+
 func main() {
 	root := flag.String("root", "content", "TeX content root to scan")
 	maxPerCategory := flag.Int("max", 80, "maximum hits to print per category")
@@ -144,6 +151,8 @@ func scanFile(path string, hits *[]hit) error {
 	textMode := mathNone
 	customDisplayDepth := 0
 	problemFigures := problemFigureState{}
+	currentSection := ""
+	fillblankProblem := fillblankProblemState{}
 	for i, line := range lines {
 		lineNo := i + 1
 		trimmed := strings.TrimSpace(line)
@@ -154,6 +163,13 @@ func scanFile(path string, hits *[]hit) error {
 			latinMode = mathNone
 			textMode = mathNone
 			problemFigures = problemFigureState{}
+			fillblankProblem = fillblankProblemState{}
+			currentSection = ""
+			if strings.HasPrefix(trimmed, `\section`) {
+				if name, ok := sectionName(trimmed); ok {
+					currentSection = name
+				}
+			}
 		}
 
 		if containsOldTrigSymbol(line) {
@@ -182,6 +198,9 @@ func scanFile(path string, hits *[]hit) error {
 		if containsScoreNote(line) {
 			addHit(hits, "score_note", path, lineNo, trimmed)
 		}
+		if containsManualPageBreak(trimmed) {
+			addHit(hits, "manual_pagebreak", path, lineNo, trimmed)
+		}
 		if containsBadFillBlank(line) {
 			addHit(hits, "bad_fill_blank", path, lineNo, trimmed)
 		}
@@ -201,18 +220,27 @@ func scanFile(path string, hits *[]hit) error {
 			current = zoneStem
 			inspect = line[pos+len(`\begin{problem}`):]
 			problemFigures = problemFigureState{}
+			fillblankProblem = startFillblankProblem(currentSection, lineNo)
 		}
 		if pos := indexCommand(line, `\problem`); pos >= 0 {
 			current = zoneStem
 			inspect = line[pos+len(`\problem`):]
 			problemFigures = problemFigureState{}
+			fillblankProblem = startFillblankProblem(currentSection, lineNo)
 		}
 
 		if current == zoneStem {
 			stemPart, nextZone := splitStemLine(inspect)
+			updateFillblankProblem(&fillblankProblem, stemPart)
 			checkProblemFigurePlacement(path, lineNo, stemPart, hits, &problemFigures)
+			if isStandaloneCircledSubquestionLine(stemPart) {
+				addHit(hits, "standalone_circled_subquestion", path, lineNo, stemPart)
+			}
 			scanStem(path, lineNo, stemPart, line, hits, &latinMode, &textMode)
 			if nextZone != nil {
+				if *nextZone == zoneOther {
+					finishFillblankProblem(path, hits, &fillblankProblem)
+				}
 				if *nextZone != zoneStem && *nextZone != zoneSolution {
 					latinMode = mathNone
 					textMode = mathNone
@@ -267,6 +295,37 @@ func scanFile(path string, hits *[]hit) error {
 		}
 	}
 	return nil
+}
+
+func startFillblankProblem(section string, lineNo int) fillblankProblemState {
+	return fillblankProblemState{
+		active: section == "填空题",
+		start:  lineNo,
+	}
+}
+
+func updateFillblankProblem(state *fillblankProblemState, stemPart string) {
+	if !state.active {
+		return
+	}
+	if strings.Contains(stemPart, `\fillinblank{}`) {
+		state.hasFill = true
+	}
+	if strings.TrimSpace(stemPart) != "" {
+		state.text.WriteString(stemPart)
+		state.text.WriteByte('\n')
+	}
+}
+
+func finishFillblankProblem(path string, hits *[]hit, state *fillblankProblemState) {
+	if !state.active {
+		return
+	}
+	text := strings.TrimSpace(state.text.String())
+	if text != "" && !state.hasFill && !strings.Contains(text, `\choices`) {
+		addHit(hits, "missing_fillinblank_in_fillblank_section", path, state.start, text)
+	}
+	*state = fillblankProblemState{}
 }
 
 func checkProblemFigurePlacement(path string, lineNo int, stemPart string, hits *[]hit, state *problemFigureState) {
@@ -513,6 +572,9 @@ func scanStem(path string, lineNo int, stem string, fullLine string, hits *[]hit
 	if containsUnitFillBlankLayout(stem) {
 		addHit(hits, "unit_fillblank_layout", path, lineNo, fullLine)
 	}
+	if !layoutLine && containsNumberUnitWithoutSpace(stem) {
+		addHit(hits, "number_unit_without_space", path, lineNo, fullLine)
+	}
 	if !layoutLine && containsBareUnitText(plain) {
 		addHit(hits, "bare_unit_text", path, lineNo, fullLine)
 	}
@@ -544,6 +606,9 @@ func scanAnswer(path string, lineNo int, line string, hits *[]hit) {
 	if strings.Contains(line, `\solution{`) || containsSolutionMarker(line) {
 		addHit(hits, "answer_solution_mixed", path, lineNo, line)
 	}
+	if containsNumberUnitWithoutSpace(line) {
+		addHit(hits, "number_unit_without_space_answer", path, lineNo, line)
+	}
 	mode := mathNone
 	if containsBareNegativeNumberOutsideMath(line, &mode) {
 		addHit(hits, "bare_negative_number_answer", path, lineNo, line)
@@ -564,6 +629,9 @@ func scanChoice(path string, lineNo int, line string, hits *[]hit, textMode *mat
 	}
 	if !layoutLine && containsBareNegativeNumberOutsideMath(line, textMode) {
 		addHit(hits, "bare_negative_number_choice", path, lineNo, line)
+	}
+	if !layoutLine && containsNumberUnitWithoutSpace(line) {
+		addHit(hits, "number_unit_without_space_choice", path, lineNo, line)
 	}
 	if layoutLine {
 		advanceMathMode(line, textMode)
@@ -598,6 +666,9 @@ func scanSolution(path string, lineNo int, line string, hits *[]hit, mode *mathM
 	}
 	if containsUnitFillBlankLayout(line) {
 		addHit(hits, "unit_fillblank_layout_solution", path, lineNo, line)
+	}
+	if !layoutLine && containsNumberUnitWithoutSpace(line) {
+		addHit(hits, "number_unit_without_space_solution", path, lineNo, line)
 	}
 	if !layoutLine && containsBareUnitText(plain) {
 		addHit(hits, "bare_unit_text_solution", path, lineNo, line)
@@ -1075,6 +1146,26 @@ func containsInlineChoiceOption(s string) bool {
 	return count >= 2
 }
 
+func isStandaloneCircledSubquestionLine(s string) bool {
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" || strings.HasPrefix(trimmed, `%`) {
+		return false
+	}
+	if strings.HasPrefix(trimmed, `\item`) {
+		return false
+	}
+	if strings.HasPrefix(trimmed, `\circled{`) {
+		return true
+	}
+	r, _ := utf8.DecodeRuneInString(trimmed)
+	switch r {
+	case '①', '②', '③', '④', '⑤':
+		return true
+	default:
+		return false
+	}
+}
+
 func containsBadFillBlank(s string) bool {
 	if strings.Contains(s, `\underline`) ||
 		strings.Contains(s, "________") ||
@@ -1129,6 +1220,19 @@ func containsInlineLimWithoutDisplaystyle(s string) bool {
 		}
 		rest = after[len(`\lim`):]
 	}
+}
+
+func containsManualPageBreak(s string) bool {
+	line := strings.TrimSpace(stripLineComment(s))
+	for _, command := range []string{`\newpage`, `\clearpage`, `\pagebreak`, `\pagebreak*`} {
+		if line == command {
+			return true
+		}
+		if strings.HasPrefix(line, command+"[") {
+			return true
+		}
+	}
+	return false
 }
 
 func containsOldTrigSymbol(s string) bool {
@@ -1453,6 +1557,87 @@ func containsBareUnitText(plain string) bool {
 	}
 	return strings.Contains(plain, "cm^2") || strings.Contains(plain, "m^2") ||
 		strings.Contains(plain, "cm²") || strings.Contains(plain, "m²")
+}
+
+func containsNumberUnitWithoutSpace(line string) bool {
+	for i := 0; i < len(line); i++ {
+		if !isASCIIDigit(line[i]) {
+			continue
+		}
+		end, ok := readDecimalNumberEnd(line[i:])
+		if !ok {
+			continue
+		}
+		if hasUnitCommandWithoutSpace(line[i+end:]) {
+			return true
+		}
+		i += end - 1
+	}
+	return false
+}
+
+func readDecimalNumberEnd(s string) (int, bool) {
+	if s == "" || !isASCIIDigit(s[0]) {
+		return 0, false
+	}
+	i := 0
+	for i < len(s) && isASCIIDigit(s[i]) {
+		i++
+	}
+	if i < len(s) && s[i] == '.' && i+1 < len(s) && isASCIIDigit(s[i+1]) {
+		i += 2
+		for i < len(s) && isASCIIDigit(s[i]) {
+			i++
+		}
+	}
+	return i, true
+}
+
+func hasUnitCommandWithoutSpace(s string) bool {
+	for _, command := range []string{`\text{`, `\mathrm{`} {
+		if !strings.HasPrefix(s, command) {
+			continue
+		}
+		arg, ok := readSimpleBraceArg(s[len(command)-1:])
+		if !ok || arg == "" {
+			return false
+		}
+		first, _ := utf8.DecodeRuneInString(arg)
+		if unicode.IsSpace(first) || first == '~' || first == '\\' {
+			return false
+		}
+		return startsWithKnownUnit(arg)
+	}
+	return false
+}
+
+func readSimpleBraceArg(s string) (string, bool) {
+	if s == "" || s[0] != '{' {
+		return "", false
+	}
+	for i := 1; i < len(s); i++ {
+		if s[i] == '}' {
+			return s[1:i], true
+		}
+		if s[i] == '{' {
+			return "", false
+		}
+	}
+	return "", false
+}
+
+func startsWithKnownUnit(arg string) bool {
+	for _, unit := range knownUnitPrefixes {
+		if strings.HasPrefix(arg, unit) {
+			return true
+		}
+	}
+	return false
+}
+
+var knownUnitPrefixes = []string{
+	"cm", "mm", "km", "kg", "g", "m", "L", "l", "s", "min", "h",
+	"厘米", "毫米", "千米", "米", "千克", "克", "秒", "分", "小时", "寸",
 }
 
 func hasBareMeterUnitPrefix(runes []rune) bool {
@@ -2410,9 +2595,23 @@ func containsExamOrganizationLine(line string) bool {
 	case strings.Contains(trimmed, "任选一题") || strings.Contains(trimmed, "选作一题") ||
 		strings.Contains(trimmed, "多做") && strings.Contains(trimmed, "计分"):
 		return true
+	case isChoiceCountOrganizationLine(trimmed):
+		return true
 	default:
 		return false
 	}
+}
+
+func isChoiceCountOrganizationLine(trimmed string) bool {
+	trimmed = strings.TrimSpace(strings.TrimRight(trimmed, ".。"))
+	switch trimmed {
+	case "三选二", "三选一", "二选一", "四选一", "二选二", "三选三":
+		return true
+	}
+	if strings.HasPrefix(trimmed, "三选一") || strings.HasPrefix(trimmed, "三选二") || strings.HasPrefix(trimmed, "二选一") {
+		return true
+	}
+	return false
 }
 
 func addHit(hits *[]hit, category string, path string, line int, text string) {

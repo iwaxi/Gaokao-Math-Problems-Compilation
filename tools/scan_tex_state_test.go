@@ -248,6 +248,100 @@ func TestContainsBareNegativeNumberOutsideMath(t *testing.T) {
 	}
 }
 
+func TestScanFileReportsFillblankSectionProblemMissingFillinblank(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sample.tex")
+	input := "\\section{填空题}\n\n" +
+		"\\begin{problem}\n" +
+		"若 \\(a>0\\)，则 \\(a\\) 的值是\n" +
+		"\\end{problem}\n\n" +
+		"\\section{解答题}\n\n" +
+		"\\begin{problem}\n" +
+		"求 \\(a\\) 的值.\n" +
+		"\\end{problem}\n"
+	if err := os.WriteFile(path, []byte(input), 0644); err != nil {
+		t.Fatal(err)
+	}
+	var hits []hit
+	if err := scanFile(path, &hits); err != nil {
+		t.Fatal(err)
+	}
+	var missing []hit
+	for _, h := range hits {
+		if h.category == "missing_fillinblank_in_fillblank_section" {
+			missing = append(missing, h)
+		}
+	}
+	if len(missing) != 1 {
+		t.Fatalf("missing fillinblank hits = %#v, want exactly one", missing)
+	}
+}
+
+func TestScanFileReportsStandaloneCircledSubquestions(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sample.tex")
+	input := "\\begin{problem}\n" +
+		"题干.\n\n" +
+		"\\circled{1}求第一空\\fillinblank{}；\n\n" +
+		"\\circled{2}求第二空\\fillinblank{}.\n" +
+		"\\end{problem}\n"
+	if err := os.WriteFile(path, []byte(input), 0644); err != nil {
+		t.Fatal(err)
+	}
+	var hits []hit
+	if err := scanFile(path, &hits); err != nil {
+		t.Fatal(err)
+	}
+	var circled []hit
+	for _, h := range hits {
+		if h.category == "standalone_circled_subquestion" {
+			circled = append(circled, h)
+		}
+	}
+	if len(circled) != 2 {
+		t.Fatalf("standalone circled hits = %#v, want two", circled)
+	}
+}
+
+func TestScanFileReportsManualPageBreaks(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sample.tex")
+	input := "\\begin{problem}\n" +
+		"第一题.\n" +
+		"\\end{problem}\n\n" +
+		"\\newpage\n" +
+		"\\begin{problem}\n" +
+		"第二题.\n" +
+		"\\end{problem}\n"
+	if err := os.WriteFile(path, []byte(input), 0644); err != nil {
+		t.Fatal(err)
+	}
+	var hits []hit
+	if err := scanFile(path, &hits); err != nil {
+		t.Fatal(err)
+	}
+	var pagebreaks []hit
+	for _, h := range hits {
+		if h.category == "manual_pagebreak" {
+			pagebreaks = append(pagebreaks, h)
+		}
+	}
+	if len(pagebreaks) != 1 {
+		t.Fatalf("manual pagebreak hits = %#v, want exactly one", pagebreaks)
+	}
+}
+
+func TestContainsExamOrganizationLineReportsChoiceCountLines(t *testing.T) {
+	for _, line := range []string{`三选二.`, `三选一. 【A】不等式`, `二选一。`} {
+		if !containsExamOrganizationLine(line) {
+			t.Fatalf("expected exam organization hit for %q", line)
+		}
+	}
+	if containsExamOrganizationLine(`从中任选一人，求概率.`) {
+		t.Fatalf("ordinary probability wording should not be reported")
+	}
+}
+
 func TestScanLineOutsideMathKeepsMathStateAcrossLines(t *testing.T) {
 	mode := mathNone
 
@@ -388,6 +482,21 @@ func TestListAndUnitLayoutScans(t *testing.T) {
 	}
 	if containsBareUnitText(`设斜率为 k，证明：2m - k 为定值.`) {
 		t.Fatal("algebraic term 2m should not be mistaken for a unit")
+	}
+	if !containsNumberUnitWithoutSpace(`生产一件产品 \(A\) 需要甲材料 \(1.5\text{kg}\).`) {
+		t.Fatal("number followed by text unit without a space should be reported")
+	}
+	if !containsNumberUnitWithoutSpace(`底面边长为 \(4\mathrm{cm}\).`) {
+		t.Fatal("number followed by math roman unit without a space should be reported")
+	}
+	if containsNumberUnitWithoutSpace(`生产一件产品 \(A\) 需要甲材料 \(1.5\text{ kg}\).`) {
+		t.Fatal("text unit with an internal leading space should not be reported")
+	}
+	if containsNumberUnitWithoutSpace(`年收获量至少为 \(48 \mathrm{~kg}\).`) {
+		t.Fatal("math roman unit with an explicit preceding space should not be reported")
+	}
+	if containsNumberUnitWithoutSpace(`若 \(x \geqslant -2\) 时，\(f(x) \leqslant kg(x)\).`) {
+		t.Fatal("kg as an algebraic product or function should not be reported")
 	}
 }
 

@@ -81,6 +81,44 @@ func TestRewriteLineOutsideMathSkipsParenMath(t *testing.T) {
 	}
 }
 
+func TestRewriteNumberUnitSpacing(t *testing.T) {
+	tests := []struct {
+		name string
+		line string
+		want string
+	}{
+		{
+			name: "text unit",
+			line: `生产一件产品 \(A\) 需要甲材料 \(1.5\text{kg}\).`,
+			want: `生产一件产品 \(A\) 需要甲材料 \(1.5\text{ kg}\).`,
+		},
+		{
+			name: "math roman unit",
+			line: `底面边长为 \(4\mathrm{cm}\).`,
+			want: `底面边长为 \(4 \mathrm{~cm}\).`,
+		},
+		{
+			name: "already spaced text unit",
+			line: `生产一件产品 \(A\) 需要甲材料 \(1.5\text{ kg}\).`,
+			want: `生产一件产品 \(A\) 需要甲材料 \(1.5\text{ kg}\).`,
+		},
+		{
+			name: "already spaced roman unit",
+			line: `年收获量至少为 \(48 \mathrm{~kg}\).`,
+			want: `年收获量至少为 \(48 \mathrm{~kg}\).`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := rewriteNumberUnitSpacing(tt.line)
+			if got != tt.want {
+				t.Fatalf("rewriteNumberUnitSpacing = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestRewriteLineOutsideMathHandlesHyphenatedGeometryNames(t *testing.T) {
 	mode := mathNone
 	got := rewriteLineOutsideMath("已知斜三棱柱 ABC-A_1B_1C_1 的侧面 A_1AC_1 与底面 ABC 垂直，点 C 到侧面 A_1ABB_1 的距离.", &mode, false, true)
@@ -268,6 +306,56 @@ func TestRewriteFillBlankSpacing(t *testing.T) {
 	}
 }
 
+func TestRewriteFileAddsMissingFillBlankInFillblankSection(t *testing.T) {
+	input := "\\section{填空题}\n\n" +
+		"\\begin{problem}\n" +
+		"若 \\(a>0\\)，则 \\(a\\) 的值是\n\n" +
+		"\\end{problem}\n\n" +
+		"\\begin{problem}\n" +
+		"如图，若体积为 \\(120\\)，则三棱锥的体积是\n\n" +
+		"\\bitmapfigure[max width=0.42\\linewidth]{img/sample.png}\n\n" +
+		"\\end{problem}\n\n" +
+		"\\section{解答题}\n\n" +
+		"\\begin{problem}\n" +
+		"求 \\(a\\) 的值.\n" +
+		"\\end{problem}\n"
+	got, _ := rewriteFile("content/2099/sample.tex", input)
+	want := "\\section{填空题}\n\n" +
+		"\\begin{problem}\n" +
+		"若 \\(a>0\\)，则 \\(a\\) 的值是\\fillinblank{}\n\n" +
+		"\\end{problem}\n\n" +
+		"\\begin{problem}\n" +
+		"如图，若体积为 \\(120\\)，则三棱锥的体积是\\fillinblank{}\n\n" +
+		"\\bitmapfigure[max width=0.42\\linewidth]{img/sample.png}\n\n" +
+		"\\end{problem}\n\n" +
+		"\\section{解答题}\n\n" +
+		"\\begin{problem}\n" +
+		"求 \\(a\\) 的值.\n" +
+		"\\end{problem}\n"
+	if got != want {
+		t.Fatalf("rewriteFile missing fillblank = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteFileConvertsStandaloneCircledSubquestions(t *testing.T) {
+	input := "\\begin{problem}\n" +
+		"题干.\n\n" +
+		"\\circled{1}当 \\(x=10\\) 时，求值\\fillinblank{}；\n\n" +
+		"\\circled{2}求最大值\\fillinblank{}.\n" +
+		"\\end{problem}\n"
+	got, _ := rewriteFile("content/2099/sample.tex", input)
+	want := "\\begin{problem}\n" +
+		"题干.\n\n" +
+		"\\begin{enumerate}[label={（\\arabic*）},itemsep=0.2em]\n" +
+		"\\item 当 \\(x=10\\) 时，求值\\fillinblank{}；\n" +
+		"\\item 求最大值\\fillinblank{}.\n" +
+		"\\end{enumerate}\n" +
+		"\\end{problem}\n"
+	if got != want {
+		t.Fatalf("rewriteFile standalone circled subquestions = %q, want %q", got, want)
+	}
+}
+
 func TestRewriteFileSeparatesTopLevelEnvironments(t *testing.T) {
 	input := "\\begin{problem}\n" +
 		"题干.\n" +
@@ -317,6 +405,33 @@ func TestRewriteFileMovesSolutionFigureIntoFollowingSolution(t *testing.T) {
 		"\\end{solution}\n"
 	if got != want {
 		t.Fatalf("rewriteFile solution figure placement = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteFileMovesSolutionFigureOutOfProblem(t *testing.T) {
+	input := "\\begin{problem}\n" +
+		"题干，取值范围是\n\n" +
+		"\\bitmapfigure[max width=3cm]{img/2099/sample/q14_solution_fig1.png}\n\n" +
+		"\\end{problem}\n\n" +
+		"\\begin{answer}\n" +
+		"\\(1<k<2\\)\n" +
+		"\\end{answer}\n\n" +
+		"\\begin{solution}\n" +
+		"解析文字.\n" +
+		"\\end{solution}\n"
+	got, _ := rewriteFile("content/2099/sample.tex", input)
+	want := "\\begin{problem}\n" +
+		"题干，取值范围是\n\n" +
+		"\\end{problem}\n\n" +
+		"\\begin{answer}\n" +
+		"\\(1<k<2\\)\n" +
+		"\\end{answer}\n\n" +
+		"\\begin{solution}\n\n" +
+		"\\bitmapfigure[max width=3cm]{img/2099/sample/q14_solution_fig1.png}\n\n" +
+		"解析文字.\n" +
+		"\\end{solution}\n"
+	if got != want {
+		t.Fatalf("rewriteFile problem-contained solution figure = %q, want %q", got, want)
 	}
 }
 
@@ -1103,6 +1218,21 @@ func TestRewriteQuadrantFillPosition(t *testing.T) {
 	want := `则角 \(\alpha\) 的终边在第\fillinblank{}象限.`
 	if got != want {
 		t.Fatalf("rewriteLineOutsideMath quadrant fill = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteInlineLimitUsesDisplaystyle(t *testing.T) {
+	mode := mathNone
+	got := rewriteLineOutsideMath(`计算 \(\lim_{n\to\infty}\dfrac{2n^2-3n+1}{n^2-4n+1}=\)\fillinblank{}.`, &mode, false, false)
+	want := `计算 \(\displaystyle\lim_{n\to\infty}\dfrac{2n^2-3n+1}{n^2-4n+1}=\)\fillinblank{}.`
+	if got != want {
+		t.Fatalf("rewriteLineOutsideMath inline lim = %q, want %q", got, want)
+	}
+
+	mode = mathNone
+	already := `若 \(\displaystyle\lim_{x\to1} f(x)=2\)，则成立.`
+	if got := rewriteLineOutsideMath(already, &mode, false, false); got != already {
+		t.Fatalf("rewriteLineOutsideMath displaystyle lim changed = %q, want unchanged", got)
 	}
 }
 

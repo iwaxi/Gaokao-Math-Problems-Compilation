@@ -52,6 +52,7 @@ var enablePunctuation bool
 var enableQuadrantFill bool
 var enableNegativeNumbers bool
 var enableFillBlanks bool
+var enableUnitSpacing bool
 
 func main() {
 	root := flag.String("root", "content", "content root or a single TeX file")
@@ -64,6 +65,7 @@ func main() {
 	quadrantFill := flag.Bool("quadrant-fill", true, "rewrite quadrant fill blanks into 第\\fillinblank{}象限")
 	negativeNumbers := flag.Bool("negative-numbers", true, "rewrite bare negative numbers outside math mode")
 	fillBlanks := flag.Bool("fill-blanks", true, "rewrite underline blanks to \\fillinblank{}")
+	unitSpacing := flag.Bool("unit-spacing", true, "rewrite number-unit spacing inside TeX unit commands")
 	maxPrint := flag.Int("max", 120, "maximum changes to print")
 	flag.Parse()
 	enableTitles = *titles
@@ -74,6 +76,7 @@ func main() {
 	enableQuadrantFill = *quadrantFill
 	enableNegativeNumbers = *negativeNumbers
 	enableFillBlanks = *fillBlanks
+	enableUnitSpacing = *unitSpacing
 
 	files, err := collectRewriteFiles(*root)
 	if err != nil {
@@ -204,6 +207,9 @@ func rewriteFile(path string, input string) (string, []rewriteChange) {
 		if enableTitles {
 			rewritten = rewriteShanghaiChapter(rewritten)
 		}
+		if enableUnitSpacing {
+			rewritten = rewriteNumberUnitSpacing(rewritten)
+		}
 		if inCustomDisplay {
 			rewritten = normalizeCustomDisplayMathLine(rewritten, customDisplayDepth)
 		} else if enableLabels && !skipLabelLatinRewrite {
@@ -261,6 +267,7 @@ func rewriteFile(path string, input string) (string, []rewriteChange) {
 	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteConditionEnumerateBlocks, "condition_enumerate_block", "condition list in enumerate", "condition list in circlelist", &changes)
 	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteRomanEnumerateBlocks, "roman_enumerate_block", "roman subquestion enumerate", "romanlist subquestion block", &changes)
 	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteProblemFillBlankParentheses, "fillblank_parentheses", "fill blank written as （\\quad）", `\fillinblank{}`, &changes)
+	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteMissingFillBlanksInFillblankSection, "missing_fillblank", "fillblank section problem without blank", `\fillinblank{}`, &changes)
 	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteProblemFigurePlacement, "problem_figure_placement", "condition figure before subquestions", "condition figure after subquestions", &changes)
 	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteSolutionFigurePlacement, "solution_figure_placement", "solution figure outside solution", "solution figure inside solution", &changes)
 	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteTinyConditionFigures, "tiny_condition_figure", "tiny condition figure", "larger condition figure", &changes)
@@ -659,6 +666,107 @@ func rewriteShanghaiChapter(line string) string {
 	})
 }
 
+func rewriteNumberUnitSpacing(line string) string {
+	var out strings.Builder
+	for i := 0; i < len(line); {
+		if !isASCIIDigit(line[i]) {
+			out.WriteByte(line[i])
+			i++
+			continue
+		}
+		end, ok := readRewriteDecimalNumberEnd(line[i:])
+		if !ok {
+			out.WriteByte(line[i])
+			i++
+			continue
+		}
+		number := line[i : i+end]
+		rest := line[i+end:]
+		if rewritten, size, ok := rewriteImmediateUnitCommand(rest); ok {
+			out.WriteString(number)
+			out.WriteString(rewritten)
+			i += end + size
+			continue
+		}
+		out.WriteString(number)
+		i += end
+	}
+	return out.String()
+}
+
+func readRewriteDecimalNumberEnd(s string) (int, bool) {
+	if s == "" || !isASCIIDigit(s[0]) {
+		return 0, false
+	}
+	i := 0
+	for i < len(s) && isASCIIDigit(s[i]) {
+		i++
+	}
+	if i < len(s) && s[i] == '.' && i+1 < len(s) && isASCIIDigit(s[i+1]) {
+		i += 2
+		for i < len(s) && isASCIIDigit(s[i]) {
+			i++
+		}
+	}
+	return i, true
+}
+
+func rewriteImmediateUnitCommand(rest string) (string, int, bool) {
+	switch {
+	case strings.HasPrefix(rest, `\text{`):
+		arg, size, ok := readRewriteSimpleBraceArgWithSize(rest[len(`\text`):])
+		if !ok || arg == "" || !startsWithRewriteKnownUnit(arg) {
+			return "", 0, false
+		}
+		first, _ := utf8.DecodeRuneInString(arg)
+		if unicode.IsSpace(first) || first == '~' || first == '\\' {
+			return "", 0, false
+		}
+		return `\text{ ` + arg + `}`, len(`\text`) + size, true
+	case strings.HasPrefix(rest, `\mathrm{`):
+		arg, size, ok := readRewriteSimpleBraceArgWithSize(rest[len(`\mathrm`):])
+		if !ok || arg == "" || !startsWithRewriteKnownUnit(arg) {
+			return "", 0, false
+		}
+		first, _ := utf8.DecodeRuneInString(arg)
+		if unicode.IsSpace(first) || first == '~' || first == '\\' {
+			return "", 0, false
+		}
+		return ` \mathrm{~` + arg + `}`, len(`\mathrm`) + size, true
+	default:
+		return "", 0, false
+	}
+}
+
+func readRewriteSimpleBraceArgWithSize(s string) (string, int, bool) {
+	if s == "" || s[0] != '{' {
+		return "", 0, false
+	}
+	for i := 1; i < len(s); i++ {
+		if s[i] == '}' {
+			return s[1:i], i + 1, true
+		}
+		if s[i] == '{' {
+			return "", 0, false
+		}
+	}
+	return "", 0, false
+}
+
+func startsWithRewriteKnownUnit(arg string) bool {
+	for _, unit := range rewriteKnownUnitPrefixes {
+		if strings.HasPrefix(arg, unit) {
+			return true
+		}
+	}
+	return false
+}
+
+var rewriteKnownUnitPrefixes = []string{
+	"cm", "mm", "km", "kg", "g", "m", "L", "l", "s", "min", "h",
+	"厘米", "毫米", "千米", "米", "千克", "克", "秒", "分", "小时", "寸",
+}
+
 func rewriteCircledInlineLabels(line string, zone rewriteZone) string {
 	if zone != rewriteSolution {
 		return line
@@ -695,7 +803,11 @@ func rewriteLineOutsideMath(line string, mode *mathMode, rewriteLabels bool, rew
 				out.WriteString(line[i:])
 				return out.String()
 			}
-			out.WriteString(line[i : i+next])
+			segment := line[i : i+next]
+			if *mode == mathInlineParen {
+				segment = rewriteInlineLimitDisplaystyle(segment)
+			}
+			out.WriteString(segment)
 			i += next
 			*mode = mathNone
 			continue
@@ -805,6 +917,31 @@ func rewriteTextSegment(segment string, prior string, rewriteLabels bool, rewrit
 	return out.String()
 }
 
+func rewriteInlineLimitDisplaystyle(segment string) string {
+	if !strings.HasSuffix(segment, `\)`) || !strings.Contains(segment, `\lim_`) {
+		return segment
+	}
+	body := strings.TrimSuffix(segment, `\)`)
+	var out strings.Builder
+	for start := 0; start < len(body); {
+		pos := strings.Index(body[start:], `\lim_`)
+		if pos < 0 {
+			out.WriteString(body[start:])
+			break
+		}
+		pos += start
+		out.WriteString(body[start:pos])
+		before := strings.TrimRightFunc(body[:pos], unicode.IsSpace)
+		if !strings.HasSuffix(before, `\displaystyle`) {
+			out.WriteString(`\displaystyle`)
+		}
+		out.WriteString(`\lim_`)
+		start = pos + len(`\lim_`)
+	}
+	out.WriteString(`\)`)
+	return out.String()
+}
+
 var quadrantFillPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`第[ \t　]*(?:几[ \t　]*)?象限[ \t　]*(\\fillinblank\{\})`),
 	regexp.MustCompile(`第[ \t　]*(\\fillinblank\{\})[ \t　]*象限`),
@@ -856,6 +993,21 @@ func rewriteStandaloneSubquestionBlocks(input string) string {
 				i = next
 				continue
 			}
+			if items, next, ok := collectStandaloneCircledSubquestionBlock(lines, i); ok {
+				out.WriteString(`\begin{enumerate}[label={（\arabic*）},itemsep=0.2em]`)
+				out.WriteString("\n")
+				for _, item := range items {
+					out.WriteString(`\item `)
+					out.WriteString(item)
+					out.WriteString("\n")
+				}
+				out.WriteString(`\end{enumerate}`)
+				if next < len(lines) {
+					out.WriteString("\n")
+				}
+				i = next
+				continue
+			}
 		}
 		out.WriteString(line)
 		out.WriteString(suffix)
@@ -867,6 +1019,46 @@ func rewriteStandaloneSubquestionBlocks(input string) string {
 		i++
 	}
 	return out.String()
+}
+
+func collectStandaloneCircledSubquestionBlock(lines []string, start int) ([]string, int, bool) {
+	var items []string
+	expected := 1
+	i := start
+	for i < len(lines) {
+		line, _ := splitRewriteLineEnding(lines[i])
+		trimmed := strings.TrimSpace(line)
+		num, item, ok := parseStandaloneCircledSubquestionLine(trimmed)
+		if !ok || num != expected {
+			break
+		}
+		items = append(items, item)
+		i++
+		for i < len(lines) {
+			nextLine, _ := splitRewriteLineEnding(lines[i])
+			if strings.TrimSpace(nextLine) != "" {
+				break
+			}
+			i++
+		}
+		expected++
+	}
+	if len(items) < 2 {
+		return nil, start, false
+	}
+	return items, i, true
+}
+
+func parseStandaloneCircledSubquestionLine(trimmed string) (int, string, bool) {
+	num, size, ok := readCircledListMarker(trimmed)
+	if !ok || num < 1 || num > 9 {
+		return 0, "", false
+	}
+	item := strings.TrimSpace(trimmed[size:])
+	if item == "" {
+		return 0, "", false
+	}
+	return num, item, true
 }
 
 func collectStandaloneSubquestionBlock(lines []string, start int) ([]string, int, bool) {
@@ -2519,15 +2711,15 @@ func buildPropertyConditionEnumerate(items []rewriteEnumItem, flat []string) []s
 	for _, item := range flat[2:] {
 		subitems = append(subitems, item)
 	}
-		if len(subitems) > 0 {
-			out = append(out, "\n", `\begin{romanlist}`+"\n")
-			for _, item := range subitems {
-				out = append(out, `\item `+strings.TrimSpace(item)+"\n")
-			}
-			out = append(out, `\end{romanlist}`+"\n")
+	if len(subitems) > 0 {
+		out = append(out, "\n", `\begin{romanlist}`+"\n")
+		for _, item := range subitems {
+			out = append(out, `\item `+strings.TrimSpace(item)+"\n")
 		}
-		return out
+		out = append(out, `\end{romanlist}`+"\n")
 	}
+	return out
+}
 
 func rewriteRomanEnumerateBlocks(input string) string {
 	lines := strings.SplitAfter(input, "\n")
@@ -2672,6 +2864,99 @@ func blockContainsChoices(block []string) bool {
 	return false
 }
 
+func rewriteMissingFillBlanksInFillblankSection(input string) string {
+	lines := strings.SplitAfter(input, "\n")
+	changed := false
+	currentSection := ""
+	for i := 0; i < len(lines); i++ {
+		line, _ := splitRewriteLineEnding(lines[i])
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, `\section`) {
+			currentSection = ""
+			if name, ok := rewriteSectionName(trimmed); ok {
+				currentSection = name
+			}
+			continue
+		}
+		if currentSection != "填空题" || !strings.HasPrefix(trimmed, `\begin{problem}`) {
+			continue
+		}
+		end := i + 1
+		for end < len(lines) && !strings.HasPrefix(strings.TrimSpace(lines[end]), `\end{problem}`) {
+			end++
+		}
+		if end >= len(lines) || problemBlockHasFillBlank(lines[i:end+1]) || problemBlockHasChoices(lines[i:end+1]) {
+			i = end
+			continue
+		}
+		target := lastFillblankCandidateLine(lines, i+1, end)
+		if target < 0 {
+			i = end
+			continue
+		}
+		targetLine, suffix := splitRewriteLineEnding(lines[target])
+		lines[target] = appendFillBlankToLine(targetLine) + suffix
+		changed = true
+		i = end
+	}
+	if !changed {
+		return input
+	}
+	return strings.Join(lines, "")
+}
+
+func rewriteSectionName(trimmed string) (string, bool) {
+	start := strings.Index(trimmed, "{")
+	if start < 0 {
+		return "", false
+	}
+	end := strings.Index(trimmed[start+1:], "}")
+	if end < 0 {
+		return "", false
+	}
+	return trimmed[start+1 : start+1+end], true
+}
+
+func problemBlockHasFillBlank(lines []string) bool {
+	for _, line := range lines {
+		if strings.Contains(line, `\fillinblank{}`) {
+			return true
+		}
+	}
+	return false
+}
+
+func problemBlockHasChoices(lines []string) bool {
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, `\choices`) || strings.HasPrefix(trimmed, `\choiceentry`) {
+			return true
+		}
+	}
+	return false
+}
+
+func lastFillblankCandidateLine(lines []string, start int, end int) int {
+	for i := end - 1; i >= start; i-- {
+		line, _ := splitRewriteLineEnding(lines[i])
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || isProblemStructuralLine(line) || startsWithMovableFigureCommand(trimmed) {
+			continue
+		}
+		if strings.HasPrefix(trimmed, `\begin{center}`) || strings.HasPrefix(trimmed, `\end{center}`) ||
+			strings.HasPrefix(trimmed, `\vspace`) {
+			continue
+		}
+		return i
+	}
+	return -1
+}
+
+func appendFillBlankToLine(line string) string {
+	head, comment := splitAtComment(line)
+	return strings.TrimRightFunc(head, unicode.IsSpace) + `\fillinblank{}` + comment
+}
+
 func rewriteFillBlankParenthesesLine(line string) string {
 	return regexp.MustCompile(`(=[ \t　]*\\?\)?)[ \t　]*（\\quad）[.]?`).ReplaceAllString(line, `$1`+`\fillinblank{}。`)
 }
@@ -2808,13 +3093,44 @@ func rewriteSolutionFigurePlacement(input string) string {
 	lines := strings.SplitAfter(input, "\n")
 	var out []string
 	changed := false
+	var pendingSolutionFigures []string
 	for i := 0; i < len(lines); {
+		trimmed := strings.TrimSpace(lines[i])
+		if strings.HasPrefix(trimmed, `\begin{problem}`) {
+			end := i + 1
+			for end < len(lines) && !strings.HasPrefix(strings.TrimSpace(lines[end]), `\end{problem}`) {
+				end++
+			}
+			if end < len(lines) {
+				end++
+			}
+			block, figures, ok := extractSolutionFiguresFromProblemBlock(lines[i:end])
+			if ok {
+				out = append(out, block...)
+				pendingSolutionFigures = append(pendingSolutionFigures, figures...)
+				i = end
+				changed = true
+				continue
+			}
+		}
+		if len(pendingSolutionFigures) > 0 && strings.HasPrefix(trimmed, `\begin{solution}`) {
+			out = append(out, lines[i])
+			out = append(out, "\n")
+			out = append(out, pendingSolutionFigures...)
+			if i+1 < len(lines) && !isBlankLine(lines[i+1]) {
+				out = append(out, "\n")
+			}
+			pendingSolutionFigures = nil
+			i++
+			changed = true
+			continue
+		}
 		if end, ok := figureBlockEnd(lines, i); ok {
 			next := end
 			for next < len(lines) && isBlankLine(lines[next]) {
 				next++
 			}
-			if next < len(lines) && strings.HasPrefix(strings.TrimSpace(lines[next]), `\begin{solution}`) {
+			if next < len(lines) && strings.HasPrefix(strings.TrimSpace(lines[next]), `\begin{solution}`) && figureBlockContainsSolutionFigure(lines[i:end]) {
 				out = append(out, lines[next])
 				out = append(out, "\n")
 				out = append(out, lines[i:end]...)
@@ -2833,6 +3149,35 @@ func rewriteSolutionFigurePlacement(input string) string {
 		return input
 	}
 	return strings.Join(out, "")
+}
+
+func extractSolutionFiguresFromProblemBlock(block []string) ([]string, []string, bool) {
+	var kept []string
+	var figures []string
+	changed := false
+	for i := 0; i < len(block); {
+		if end, ok := figureBlockEnd(block, i); ok && figureBlockContainsSolutionFigure(block[i:end]) {
+			figures = append(figures, block[i:end]...)
+			i = end
+			for i < len(block) && isBlankLine(block[i]) && len(kept) > 0 && isBlankLine(kept[len(kept)-1]) {
+				i++
+			}
+			changed = true
+			continue
+		}
+		kept = append(kept, block[i])
+		i++
+	}
+	return kept, figures, changed
+}
+
+func figureBlockContainsSolutionFigure(block []string) bool {
+	for _, line := range block {
+		if strings.Contains(line, "_solution_fig") || strings.Contains(line, "solution_fig") {
+			return true
+		}
+	}
+	return false
 }
 
 func rewriteTinyConditionFigures(input string) string {
