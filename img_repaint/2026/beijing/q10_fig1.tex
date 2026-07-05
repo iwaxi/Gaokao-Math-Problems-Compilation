@@ -1,0 +1,17 @@
+\begin{tikzpicture}[baseline=(current bounding box.center),line cap=round,line join=round,thick]
+    % 题干给出 AD=1, CD=3, AB=4, BC=5/2；取 A=(0,0), B=(4,0).
+    % 由 AC=AD+DC=4 且 |BC|=5/2，得 C 的坐标；D 取 AC 上距 A 为 1 的点。
+    \coordinate (A) at (0,0);
+    \coordinate (B) at (4,0);
+    \coordinate (C) at ({103/32},{sqrt(5767)/32});
+    \coordinate (D) at ($(A)!0.25!(C)$);
+
+    \draw (A) circle[radius=1];
+    \draw (A) -- (B) -- (C) -- cycle;
+    \draw (A) -- (C);
+
+    \node[below left] at (A) {\(A\)};
+    \node[below right] at (B) {\(B\)};
+    \node[above right] at (C) {\(C\)};
+    \node[above left] at (D) {\(D\)};
+\end{tikzpicture}
