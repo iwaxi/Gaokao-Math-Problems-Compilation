@@ -1,27 +1,33 @@
+// original_pdf: source/普通高考/2026/2026北京.pdf
+// page: 2
+// evidence: pdfimages -all source/普通高考/2026/2026北京.pdf -> tmp/redraw_pdfimages/beijing-002.png (direct embedded figure extraction, complete target figure); mutool show source/普通高考/2026/2026北京.pdf 1 contents -> /Image37 Do at 36 368.34 116.25 111 cm; page render tmp/redraw_pages/2026_beijing-2.png; 100px grid preview tmp/redraw_grid/2026_beijing_p2_grid100.png; final no-grid crop box x1=90,y1=907,x2=382,y2=1185
+// elements: tetrahedron A-BCD; base triangle BCD; edges AB, AC, AD, BC, BD; hidden edge CD; no extra diagonals
+// relations: A is above the base triangle; D-C is the hidden base edge; B is the lower vertex; C is the right vertex; the base reads as a wide triangle with CD dashed horizontally
+// solid segments: A--B, A--C, A--D, B--C, B--D
+// dashed segments: C--D
+// labels: A above apex; B below and clear of BD; C right; D left; avoid placing any label on the dashed CD
+// view semantics: a left-front-top orthographic view with z as height so the tetrahedron reads like the scanned figure and keeps B away from the dashed base edge
 import three;
 
-// 题干与解析给出的关系：BCD 为底面，BC=BD=2，CD=2sqrt(3)；
-// A 到 B、C、D 等距，且 AB=AC=AD=2sqrt(2)。
-// 取 B=(0,0,0), C=(-1,sqrt(3),0), D=(2,0,0), A=(1,sqrt(3),2)。
-currentprojection = orthographic(5,4,2,center=true);
-size3(4.6cm,4.4cm,4.8cm);
+size(5.2cm);
+currentprojection = orthographic(0, 0, 1, up=Z, center=true);
 
-pen s = linewidth(0.9);
-pen h = dashed + linewidth(0.9);
+triple D = (-1.55, 0.05, 0);
+triple B = (-0.10, -1.12, 0);
+triple C = (1.55, 0.05, 0);
+triple A = (0.00, 2.00, 0);
 
-triple A = (1, sqrt(3), 2);
-triple B = (0, 0, 0);
-triple C = (-1, sqrt(3), 0);
-triple D = (2, 0, 0);
+pen solidpen = linewidth(0.9bp);
+pen dashpen = linewidth(0.9bp) + linetype("4 3");
 
-draw(A--B, s);
-draw(A--C, s);
-draw(A--D, s);
-draw(B--C, s);
-draw(B--D, s);
-draw(C--D, h);
+draw(A--B, solidpen);
+draw(A--C, solidpen);
+draw(A--D, solidpen);
+draw(B--C, solidpen);
+draw(B--D, solidpen);
+draw(D--C, dashpen);
 
-label("$A$", A, N);
-label("$B$", B, S);
-label("$C$", C, E);
-label("$D$", D, W);
+label("$A$", A, dir(90));
+label("$B$", B, dir(250));
+label("$C$", C, dir(0));
+label("$D$", D, dir(180));

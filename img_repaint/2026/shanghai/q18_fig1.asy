@@ -1,36 +1,47 @@
+// Source: source/普通高考/2026/2026上海.pdf
+// Page: 3
+// Crop evidence: tmp/redraw_crops/2026/shanghai_q18_orig.png
+// Grid evidence: tmp/redraw_grid/2026/shanghai_p3_grid100.jpg and tmp/redraw_grid/2026/shanghai_p3_grid50.jpg
+// Crop box on no-grid page: x1=830, y1=315, x2=1125, y2=515, pad=8
+// Elements: pyramid P-ABCD, rectangular base ABCD, foot H of PH on AD, points A,B,C,D,H,P, hidden diagonals/auxiliary lines.
+// Relations: AB=2, AH=1, HD=4, so AD=5; PH ⟂ plane ABCD; H lies on AD; visible edges are PA, PB, PC, PD, AB, BC, CD; dashed lines are AD, AH, HD, BH, HC, PH.
+// Visible / hidden / dashed segments:
+//   solid: P--A, P--B, P--C, P--D, A--B, B--C, C--D
+//   dashed: A--D, A--H, H--D, B--H, H--C, P--H
+// Label avoidance: place labels outside the pyramid body or above/below their vertices so they do not collide with edges or dashed auxiliaries.
+// View semantics: a front-left elevated perspective that keeps AD as the back edge, BC as the front edge, and H between A and D, matching the printed figure.
+
 import three;
 
-// Source: 2026 Shanghai Q18 statement and solution.
-// Base rectangle data from AH=1, HD=4, AB=2:
-// A=(0,0,0), B=(2,0,0), D=(0,5,0), C=(2,5,0), H=(0,1,0).
-// P is directly above H; its height is schematic and only for visual balance.
+size(6.1cm);
+defaultpen(linewidth(0.8bp));
+currentprojection = perspective(7, 4, 3);
 
-currentprojection = perspective(5,4,2);
-size3(4.6cm,4.4cm,5.2cm);
-pen p = linewidth(0.8);
-pen q = dashed+linewidth(0.8);
+triple A = (0, 0, 0);
+triple D = (5, 0, 0);
+triple B = (0, 2, 0);
+triple C = (5, 2, 0);
+triple H = (1, 0, 0);
+triple P = (1, 0, sqrt(5));
 
-triple A=(0,0,0), B=(2.6,0,0), C=(2.6,6,0), D=(0,6,0), H=(0,1.2,0), P=(0,1.2,4.5);
+draw(P--A);
+draw(P--B);
+draw(P--C);
+draw(P--D);
+draw(A--B);
+draw(B--C);
+draw(C--D);
 
-// Base rectangle.
-draw(A--B, q);
-draw(B--C, p);
-draw(C--D, p);
-draw(D--A, q);
-
-// Auxiliary segments shown in the original figure.
-draw(B--H, q);
-draw(H--C, q);
-draw(P--H, q);
-
-// Pyramid edges.
-draw(P--B, p);
-draw(P--C, p);
-draw(P--D, p);
+draw(A--D, dashed);
+draw(A--H, dashed);
+draw(H--D, dashed);
+draw(B--H, dashed);
+draw(H--C, dashed);
+draw(P--H, dashed);
 
 label("$P$", P, N);
 label("$A$", A, NW);
-label("$H$", H, N);
 label("$B$", B, SW);
 label("$C$", C, SE);
 label("$D$", D, E);
+label("$H$", H, S);
