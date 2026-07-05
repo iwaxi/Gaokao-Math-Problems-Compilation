@@ -1,46 +1,36 @@
-import three;
+size(6.2cm);
+currentpen = linewidth(0.9);
+pen hidden = dashed + linewidth(0.9);
 
 // Source: 2026 national paper 1, Q15.
-// Prism vertices: A,B,C on the base; A1,B1,C1 are the vertical translates.
-// D is the midpoint of AB; E is the midpoint of AC1.
-// Hidden lines in this view: A--C, A--C1, C--B, C--C1, and E--D is inside the solid.
+// Keep the prism topology, D as midpoint of AB, and E as midpoint of AC_1.
+pair A  = (0.0,0.0);
+pair B  = (4.2,0.0);
+pair C  = (2.35,1.45);
+pair A1 = (0.0,2.7);
+pair B1 = (4.2,2.7);
+pair C1 = (2.35,4.05);
+pair D  = (2.1,0.0);
+pair E  = interp(A,C1,0.5);
 
-currentprojection = orthographic((0,1,0), up=Z, target=O, center=true);
-size3(6.2cm,5.0cm,5.8cm);
-pen s = linewidth(0.9);
-pen h = dashed + linewidth(0.9);
+draw(A--B);
+draw(A--A1);
+draw(B--B1);
+draw(A1--B1);
+draw(A1--C1);
+draw(C1--B1);
 
-triple A  = (0.0,0.0,0.0);
-triple B  = (3.8,0.0,0.0);
-triple C  = (1.9,1.05,0.0);
-triple A1 = (0.0,0.0,2.0);
-triple B1 = (3.8,0.0,2.0);
-triple C1 = (1.9,1.05,2.0);
-triple D  = (1.9,0.0,0.0);
-triple E  = (0.95,0.525,1.0);
+draw(A--C, hidden);
+draw(C--B, hidden);
+draw(C--C1, hidden);
+draw(A--C1, hidden);
+draw(E--D, hidden);
 
-// Outer prism.
-draw(A--A1, s);
-draw(B--B1, s);
-draw(A1--B1, s);
-draw(A1--C1, s);
-draw(C1--B1, s);
-
-// Base and hidden edges.
-draw(A--B, s);
-draw(A--C, h);
-draw(C--B, h);
-draw(A--C1, h);
-draw(C--C1, h);
-
-// Interior segments from the statement.
-draw(E--D, h);
-
-label("$A$", A, SE);
-label("$B$", B, SW);
-label("$C$", C, N);
-label("$A_1$", A1, E);
-label("$B_1$", B1, W);
+label("$A$", A, SW);
+label("$B$", B, SE);
+label("$C$", C, E);
+label("$A_1$", A1, W);
+label("$B_1$", B1, E);
 label("$C_1$", C1, N);
 label("$D$", D, S);
 label("$E$", E, NW);
