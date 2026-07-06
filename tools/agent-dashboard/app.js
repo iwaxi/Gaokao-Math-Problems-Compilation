@@ -1,7 +1,21 @@
-const SOURCES = {
-  events: "../../.codex/precision/precision_events.tsv",
-  activeKnown: "../../.codex/precision/precision_active_known.tsv",
-  manifest: "../../.codex/precision/precision_manifest.tsv",
+const DATASETS = [
+  {
+    kind: "figure",
+    label: "figure_adjust",
+    events: "../../.codex/precision/figure_adjust_events.tsv",
+    activeKnown: "",
+    manifest: "../../.codex/precision/figure_adjust_manifest.tsv",
+  },
+  {
+    kind: "precision",
+    label: "precision",
+    events: "../../.codex/precision/precision_events.tsv",
+    activeKnown: "../../.codex/precision/precision_active_known.tsv",
+    manifest: "../../.codex/precision/precision_manifest.tsv",
+  },
+];
+
+const COMMON_SOURCES = {
   agentNames: "../../.codex/precision/precision_agent_names.tsv",
   hookActions: "../../.codex/precision/precision_hook_actions.md",
   rules: "../../AGENTS.md",
@@ -141,6 +155,56 @@ function parsePrecisionManifest(text) {
   return rows;
 }
 
+function progressStatusFromFigureTaskStatus(taskStatus) {
+  if (/^done_/.test(taskStatus)) {
+    return "completed";
+  }
+  if (/^(active_|needs_fresh_review|edited_needs_review|blocked|requeue|unblocked)/.test(taskStatus)) {
+    return "processing";
+  }
+  return "unprocessed";
+}
+
+function parseFigureAdjustManifest(text) {
+  const rows = [];
+  text.split(/\r?\n/).forEach((line, index) => {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      return;
+    }
+    const fields = trimmed.split("\t");
+    if (index === 0 && fields[0] === "year") {
+      return;
+    }
+    if (fields.length < 11) {
+      return;
+    }
+    const taskStatus = fields[10] || "";
+    rows.push({
+      year: fields[0],
+      order: fields[1],
+      contentPath: fields[2],
+      sourcePdf: fields[3],
+      title: fields[4],
+      figureCount: Number(fields[5] || 0),
+      sourceStatus: fields[9] || "",
+      taskStatus,
+      nextAction: fields[11] || "",
+      status: progressStatusFromFigureTaskStatus(taskStatus),
+      reason: [taskStatus, fields[9] || "", fields[11] || ""].filter(Boolean).join(" "),
+      agentId: "",
+    });
+  });
+  return rows;
+}
+
+function parseManifest(kind, text) {
+  if (kind === "figure") {
+    return parseFigureAdjustManifest(text);
+  }
+  return parsePrecisionManifest(text);
+}
+
 function uuidV7Date(agentId) {
   const hex = String(agentId).replaceAll("-", "");
   if (hex.length < 12) {
@@ -255,7 +319,92 @@ function parseEvents(text, rules) {
   };
 }
 
-function buildProgress(manifestRows) {
+function parseFigureEvents(text, rules) {
+  const active = new Map();
+  const activations = [];
+  const roundsByPath = new Map();
+  const statusByPath = new Map();
+  const eventRows = [];
+
+  text.split(/\r?\n/).forEach((line, index) => {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      return;
+    }
+    const fields = trimmed.split("\t");
+    if (index === 0 && fields[0] === "event" && fields[1] === "content_path") {
+      return;
+    }
+    eventRows.push(fields);
+    const [kind] = fields;
+
+    if (kind.startsWith("active_") && fields.length >= 3) {
+      const contentPath = fields[1];
+      const agentId = fields[2];
+      const note = fields.slice(3).join("\t");
+      const startedAt = uuidV7Date(agentId);
+      const round = (roundsByPath.get(contentPath) || 0) + 1;
+      roundsByPath.set(contentPath, round);
+      const activation = {
+        agentId,
+        contentPath,
+        paperName: compactPaperName(contentPath),
+        round,
+        model: rules.model,
+        effort: rules.effort,
+        startedAt,
+        eventIndex: index,
+        countableRound: true,
+        note,
+      };
+      activations.push(activation);
+      active.set(agentId, activation);
+      statusByPath.set(contentPath, { kind, reason: note });
+      return;
+    }
+
+    if (fields.length >= 2) {
+      const contentPath = fields[1];
+      const reason = fields.slice(3).join("\t");
+      statusByPath.set(contentPath, { kind, reason });
+    }
+    if (fields.length >= 3) {
+      active.delete(fields[2]);
+    }
+  });
+
+  return {
+    rows: Array.from(active.values()),
+    eventRowCount: eventRows.length,
+    roundsByPath,
+    statusByPath,
+  };
+}
+
+function parseDatasetEvents(kind, text, rules) {
+  if (kind === "figure") {
+    return parseFigureEvents(text, rules);
+  }
+  return parseEvents(text, rules);
+}
+
+function progressStatusFromEvent(kind) {
+  if (!kind) {
+    return "";
+  }
+  if (kind.startsWith("active_")) {
+    return "processing";
+  }
+  if (["pass", "fresh_pass", "pass_no_change"].includes(kind)) {
+    return "completed";
+  }
+  if (["fresh", "risk", "block", "blocked", "error", "errored", "edited_needs_review", "requeue", "unblocked"].includes(kind)) {
+    return "processing";
+  }
+  return "";
+}
+
+function buildProgress(manifestRows, statusByPath = new Map()) {
   const counts = {
     completed: 0,
     processing: 0,
@@ -268,8 +417,10 @@ function buildProgress(manifestRows) {
     if (!isActionable(row)) {
       return;
     }
-    if (Object.prototype.hasOwnProperty.call(counts, row.status)) {
-      counts[row.status] += 1;
+    const eventStatus = progressStatusFromEvent(statusByPath.get(row.contentPath)?.kind);
+    const status = eventStatus || row.status;
+    if (Object.prototype.hasOwnProperty.call(counts, status)) {
+      counts[status] += 1;
     }
   });
   const total = counts.completed + counts.processing + counts.unprocessed;
