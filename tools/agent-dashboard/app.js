@@ -461,6 +461,9 @@ function enrichRows(rows, knownActive, agentNames) {
 }
 
 function buildDiff(rows, knownActive) {
+  if (!knownActive.size) {
+    return "active_known not configured for this data source";
+  }
   const eventIds = new Map(rows.map((row) => [row.agentId, row.contentPath]));
   const knownOnly = [];
   const eventOnly = [];
