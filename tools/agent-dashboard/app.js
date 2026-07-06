@@ -455,7 +455,7 @@ function enrichRows(rows, knownActive, agentNames) {
       knownPath,
       agentName,
       agentLabel: agentName || row.agentId,
-      knownMatch: knownPath === row.contentPath,
+      knownMatch: !knownActive.size || knownPath === row.contentPath,
     };
   });
 }
@@ -497,6 +497,26 @@ function buildDiff(rows, knownActive) {
   lines.push(`path_mismatch=${mismatched.length}`);
   lines.push(...mismatched.slice(0, 8).map((line) => `  ${line}`));
   return lines.join("\n");
+}
+
+async function loadDatasetFiles() {
+  const errors = [];
+  for (const dataset of DATASETS) {
+    try {
+      const [eventsText, manifestText] = await Promise.all([
+        fetchText(dataset.events),
+        fetchText(dataset.manifest),
+      ]);
+      return {
+        ...dataset,
+        eventsText,
+        manifestText,
+      };
+    } catch (error) {
+      errors.push(`${dataset.label}: ${error.message}`);
+    }
+  }
+  throw new Error(errors.join("; "));
 }
 
 function summarizeHookActions(text) {
@@ -633,6 +653,7 @@ function buildCopyText() {
     return "";
   }
   const lines = [
+    `source=${stats.sourceLabel}`,
     `active=${stats.activeCount}`,
     `free_slots=${stats.freeSlots}`,
     `overdue=${stats.overdueCount}`,
@@ -654,25 +675,24 @@ async function loadDashboard() {
   nodes.refreshBtn.disabled = true;
 
   try {
-    const [rulesText, eventsText, knownText, manifestText, namesText, hookText] = await Promise.all([
-      fetchText(SOURCES.rules, true),
-      fetchText(SOURCES.events),
-      fetchText(SOURCES.activeKnown, true),
-      fetchText(SOURCES.manifest),
-      fetchText(SOURCES.agentNames, true),
-      fetchText(SOURCES.hookActions, true),
+    const [rulesText, dataset, namesText, hookText] = await Promise.all([
+      fetchText(COMMON_SOURCES.rules, true),
+      loadDatasetFiles(),
+      fetchText(COMMON_SOURCES.agentNames, true),
+      fetchText(COMMON_SOURCES.hookActions, true),
     ]);
+    const knownText = dataset.activeKnown ? await fetchText(dataset.activeKnown, true) : "";
 
     const rules = parseRules(rulesText);
     const knownActive = parseKnownActive(knownText);
-    const manifestRows = parsePrecisionManifest(manifestText);
+    const manifestRows = parseManifest(dataset.kind, dataset.manifestText);
     const agentNames = parseAgentNames(namesText);
-    const parsed = parseEvents(eventsText, rules);
+    const parsed = parseDatasetEvents(dataset.kind, dataset.eventsText, rules);
     const rows = enrichRows(parsed.rows, knownActive, agentNames);
     const duplicateCount = new Set(rows.filter((row) => row.duplicate).map((row) => row.contentPath)).size;
     const activeCount = rows.length;
     const freeSlots = Math.max(0, rules.maxThreads - activeCount);
-    const progress = buildProgress(manifestRows);
+    const progress = buildProgress(manifestRows, parsed.statusByPath);
 
     state.rows = rows;
     state.stats = {
@@ -683,13 +703,14 @@ async function loadDashboard() {
       knownCount: knownActive.size,
       eventRowCount: parsed.eventRowCount,
       progress,
+      sourceLabel: dataset.label,
       loadedAt: new Date().toLocaleString(),
       rules,
     };
 
     nodes.hookSummary.textContent = summarizeHookActions(hookText);
     nodes.diffSummary.textContent = buildDiff(rows, knownActive);
-    nodes.loadStatus.textContent = "loaded from .codex/precision";
+    nodes.loadStatus.textContent = `loaded ${dataset.label} from .codex/precision`;
     renderAll();
   } catch (error) {
     nodes.loadStatus.textContent = `load failed: ${error.message}`;
