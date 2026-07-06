@@ -409,7 +409,7 @@ function parseFigureEvents(text, rules) {
       const contentPath = fields[1];
       const reason = fields.slice(3).join("\t");
       statusByPath.set(contentPath, { kind, reason });
-      if (pathFinalEvents.has(kind)) {
+      if (pathFinalEvents.has(kind) && !fields[2]) {
         discardPathAgents(contentPath);
       }
     }
