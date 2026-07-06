@@ -20,9 +20,12 @@ http://127.0.0.1:8765/tools/agent-dashboard/index.html
 
 ## 数据源
 
-- `.codex/precision/precision_events.tsv`
-- `.codex/precision/precision_active_known.tsv`
-- `.codex/precision/precision_hook_actions.md`
+- 优先：`.codex/precision/figure_adjust_events.tsv`
+- 优先：`.codex/precision/figure_adjust_manifest.tsv`
+- fallback：`.codex/precision/precision_events.tsv`
+- fallback：`.codex/precision/precision_manifest.tsv`
+- fallback：`.codex/precision/precision_active_known.tsv`
+- 可选：`.codex/precision/precision_hook_actions.md`
 - `AGENTS.md`
 - `content/<year>/*.tex`
 
@@ -36,7 +39,13 @@ http://127.0.0.1:8765/tools/agent-dashboard/index.html
 - `duplicates`：多个 active agent 指向同一份 `content/<year>/*.tex`。
 - `轮次`：按同一试卷的有效 `activate` 计数；因 429 / `rate_limited_requeue` 返回的失败轮次不计数。
 
-当前处理进度按试卷文件去重：
+图调队列进度按 `figure_adjust_manifest.tsv` 统计：
+
+- `已处理`：`task_status` 以 `done_` 开头，或最新事件为 `fresh_pass` / `pass_no_change`。
+- `处理中`：`active_*`、`needs_fresh_review`、`edited_needs_review`、`blocked`、`requeue`、`unblocked`。
+- `待处理`：其余未完成试卷。
+
+旧精排队列进度按试卷文件去重：
 
 - `已处理`：最后状态为 `pass`。
 - `处理中`：`active`、`fresh`、`error/errored`、`risk`、`block/blocked`。
