@@ -322,9 +322,51 @@ function parseEvents(text, rules) {
 function parseFigureEvents(text, rules) {
   const active = new Map();
   const activations = [];
+  const activeByPath = new Map();
   const roundsByPath = new Map();
   const statusByPath = new Map();
   const eventRows = [];
+  const pathFinalEvents = new Set([
+    "pass_no_change",
+    "fresh_pass",
+    "edited_needs_review",
+    "blocked",
+    "closed_duplicate_scope",
+    "requeue",
+    "unblocked",
+  ]);
+
+  const discardAgent = (agentId) => {
+    if (!agentId || !active.has(agentId)) {
+      return;
+    }
+    const activation = active.get(agentId);
+    active.delete(agentId);
+    const pathAgents = activeByPath.get(activation.contentPath);
+    if (pathAgents) {
+      pathAgents.delete(agentId);
+      if (!pathAgents.size) {
+        activeByPath.delete(activation.contentPath);
+      }
+    }
+  };
+
+  const discardPathAgents = (contentPath) => {
+    const pathAgents = activeByPath.get(contentPath);
+    if (!pathAgents) {
+      return;
+    }
+    pathAgents.forEach((agentId) => active.delete(agentId));
+    activeByPath.delete(contentPath);
+  };
+
+  const trackAgent = (activation) => {
+    active.set(activation.agentId, activation);
+    if (!activeByPath.has(activation.contentPath)) {
+      activeByPath.set(activation.contentPath, new Set());
+    }
+    activeByPath.get(activation.contentPath).add(activation.agentId);
+  };
 
   text.split(/\r?\n/).forEach((line, index) => {
     const trimmed = line.trim();
@@ -358,7 +400,7 @@ function parseFigureEvents(text, rules) {
         note,
       };
       activations.push(activation);
-      active.set(agentId, activation);
+      trackAgent(activation);
       statusByPath.set(contentPath, { kind, reason: note });
       return;
     }
@@ -367,9 +409,12 @@ function parseFigureEvents(text, rules) {
       const contentPath = fields[1];
       const reason = fields.slice(3).join("\t");
       statusByPath.set(contentPath, { kind, reason });
+      if (pathFinalEvents.has(kind)) {
+        discardPathAgents(contentPath);
+      }
     }
     if (fields.length >= 3) {
-      active.delete(fields[2]);
+      discardAgent(fields[2]);
     }
   });
 
