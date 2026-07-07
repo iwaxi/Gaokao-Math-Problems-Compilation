@@ -18,6 +18,7 @@
 - 精排按旧到新清单推进。每份试卷进入“全新子代理循环”：开新子代理 -> 审核 -> 若需要重排则该子代理当场修改 -> 回收并关闭该子代理 -> 再开全新子代理复审；直到某个全新子代理审后确认通过。
 - 子代理只要汇报最终结果，主线程必须立刻关闭回收；不得等同批其他子代理。
 - 队列必须机械记录 active agent 年龄；单轮超过 30 分钟视为 overdue，主线程必须单独检查并按 `docs/排版规则.md` 处理。
+- 图调 manifest 的 `task_status` 只允许 `completed`、`processing`、`unprocessed` 三态；状态单调推进，`unprocessed` 只能进入 `processing`，有任意处理事件即为 `processing`，不得因 `requeue`、`error`、`blocked`、`edited_needs_review` 等事件回退到 `unprocessed`，已有完成事件则为 `completed`。
 - 子代理审核任务只能指定整份试卷或整文件全量审核；不得指定只核某题、某答案、某公式、某处改动，不得列任何局部检查清单，不得使用任何缩小任务范围的说法。
 - 主线程和子代理做临时验证时，临时 wrapper、测试 TeX、测试文件、扫描产物、编译输出必须写入 `tmp/` 或明确指定的临时输出目录，不得写在项目根目录；`latexmk`、`xelatex`、`pdftoppm`、`mutool draw` 等会生成中间文件的命令必须把输出目录指向 `tmp/` 下路径。子代理不得运行全书 PDF 编译，不得编译 `Compilation.tex`；全书 PDF 编译只由主线程在仓库根目录按需执行。
 - 精排、对读和复审子代理使用 `mimo-v2.5`、`reasoning_effort=high`。
