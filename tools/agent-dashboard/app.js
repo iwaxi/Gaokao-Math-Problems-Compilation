@@ -23,8 +23,8 @@ const COMMON_SOURCES = {
 
 const FALLBACK_RULES = {
   maxThreads: 32,
-  model: "gpt-5.4-mini",
-  effort: "medium",
+  model: "mimo-v2.5",
+  effort: "high",
 };
 
 const state = {
@@ -156,10 +156,13 @@ function parsePrecisionManifest(text) {
 }
 
 function progressStatusFromFigureTaskStatus(taskStatus) {
+  if (["completed", "processing", "unprocessed"].includes(taskStatus)) {
+    return taskStatus;
+  }
   if (/^done_/.test(taskStatus)) {
     return "completed";
   }
-  if (/^(active_|needs_fresh_review|edited_needs_review|blocked|requeue|unblocked)/.test(taskStatus)) {
+  if (/^active_/.test(taskStatus)) {
     return "processing";
   }
   return "unprocessed";
@@ -335,6 +338,30 @@ function parseFigureEvents(text, rules) {
     "requeue",
     "unblocked",
   ]);
+  const statusRank = {
+    unprocessed: 0,
+    processing: 1,
+    completed: 2,
+  };
+  const statusForFigureEvent = (kind) => {
+    if (["pass", "fresh_pass", "pass_no_change"].includes(kind)) {
+      return "completed";
+    }
+    if (kind === "event") {
+      return "";
+    }
+    return "processing";
+  };
+  const trackPathStatus = (contentPath, kind, reason) => {
+    const status = statusForFigureEvent(kind);
+    if (!contentPath || !status) {
+      return;
+    }
+    const previous = statusByPath.get(contentPath);
+    if (!previous || statusRank[status] > statusRank[previous.status]) {
+      statusByPath.set(contentPath, { kind, status, reason });
+    }
+  };
 
   const discardAgent = (agentId) => {
     if (!agentId || !active.has(agentId)) {
@@ -401,14 +428,14 @@ function parseFigureEvents(text, rules) {
       };
       activations.push(activation);
       trackAgent(activation);
-      statusByPath.set(contentPath, { kind, reason: note });
+      trackPathStatus(contentPath, kind, note);
       return;
     }
 
     if (fields.length >= 2) {
       const contentPath = fields[1];
       const reason = fields.slice(3).join("\t");
-      statusByPath.set(contentPath, { kind, reason });
+      trackPathStatus(contentPath, kind, reason);
       if (pathFinalEvents.has(kind) && !fields[2]) {
         discardPathAgents(contentPath);
       }
@@ -462,7 +489,7 @@ function buildProgress(manifestRows, statusByPath = new Map()) {
     if (!isActionable(row)) {
       return;
     }
-    const eventStatus = progressStatusFromEvent(statusByPath.get(row.contentPath)?.kind);
+    const eventStatus = statusByPath.get(row.contentPath)?.status || progressStatusFromEvent(statusByPath.get(row.contentPath)?.kind);
     const status = eventStatus || row.status;
     if (Object.prototype.hasOwnProperty.call(counts, status)) {
       counts[status] += 1;

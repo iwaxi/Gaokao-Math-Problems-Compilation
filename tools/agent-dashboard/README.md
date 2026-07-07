@@ -41,15 +41,15 @@ http://127.0.0.1:8765/tools/agent-dashboard/index.html
 
 图调队列进度按 `figure_adjust_manifest.tsv` 统计：
 
-- `已处理`：`task_status` 以 `done_` 开头，或最新事件为 `fresh_pass` / `pass_no_change`。
-- `处理中`：`active_*`、`needs_fresh_review`、`edited_needs_review`、`blocked`、`requeue`、`unblocked`。
-- `待处理`：其余未完成试卷。
+- `completed`：已完成。
+- `processing`：已有任何处理事件但尚未完成；包括 active、requeue、error、blocked、edited_needs_review，不回退到 `unprocessed`。
+- `unprocessed`：没有任何处理事件。
 
 旧精排队列进度按试卷文件去重：
 
-- `已处理`：最后状态为 `pass`。
-- `处理中`：`active`、`fresh`、`error/errored`、`risk`、`block/blocked`。
-- `待处理`：`content/<year>/*.tex` 总清单中未进入上述两类的试卷。
+- `completed`：最后状态为 `pass`。
+- `processing`：`active`、`fresh`、`error/errored`、`risk`、`block/blocked`。
+- `unprocessed`：`content/<year>/*.tex` 总清单中未进入上述两类的试卷。
 
 `model` 和 `reasoning effort` 来自 `AGENTS.md` 默认规则。当前事件文件不记录逐 agent 的模型和 reasoning effort。
 
