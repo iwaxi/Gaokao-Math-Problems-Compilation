@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>裁图域仪表盘</title>
+    <link rel="stylesheet" href="./app.css">
+  </head>
+  <body>
+    <main class="dashboard-shell">
+      <header class="topbar">
+        <div>
+          <p class="eyebrow">Precision Agents</p>
+          <h1>子代理仪表盘</h1>
+        </div>
+        <div class="topbar__actions">
+          <button id="refreshBtn" class="button button--primary" type="button" title="重新读取状态文件">刷新</button>
+          <button id="copyBtn" class="button" type="button" title="复制当前摘要">复制摘要</button>
+        </div>
+      </header>
+
+      <section class="metric-strip" aria-label="概览">
+        <div class="metric">
+          <span>active</span>
+          <strong id="activeCount">-</strong>
+        </div>
+        <div class="metric">
+          <span>free slots</span>
+          <strong id="freeSlots">-</strong>
+        </div>
+        <div class="metric">
+          <span>overdue</span>
+          <strong id="overdueCount">-</strong>
+        </div>
+        <div class="metric">
+          <span>duplicates</span>
+          <strong id="duplicateCount">-</strong>
+        </div>
+      </section>
+
+      <section class="progress-panel" aria-label="当前处理进度">
+        <div class="progress-panel__head">
+          <div>
+            <p class="eyebrow">Current Progress</p>
+            <h2>当前处理进度</h2>
+          </div>
+          <strong id="progressTotal">-</strong>
+        </div>
+        <div class="progress-bar" aria-hidden="true">
+          <span id="processedBar" class="progress-bar__segment progress-bar__segment--processed"></span>
+          <span id="processingBar" class="progress-bar__segment progress-bar__segment--processing"></span>
+          <span id="pendingBar" class="progress-bar__segment progress-bar__segment--pending"></span>
+        </div>
+        <div class="progress-cards">
+          <div class="progress-card progress-card--processed">
+            <span>已处理</span>
+            <strong id="processedCount">-</strong>
+          </div>
+          <div class="progress-card progress-card--processing">
+            <span>处理中</span>
+            <strong id="processingCount">-</strong>
+          </div>
+          <div class="progress-card progress-card--pending">
+            <span>待处理</span>
+            <strong id="pendingCount">-</strong>
+          </div>
+        </div>
+      </section>
+
+      <section class="control-row" aria-label="筛选">
+        <label class="search-field">
+          <span>search</span>
+          <input id="searchInput" type="search" autocomplete="off" placeholder="agent name / id / content path / year">
+        </label>
+        <label class="select-field">
+          <span>status</span>
+          <select id="statusFilter">
+            <option value="all">all</option>
+            <option value="overdue">overdue</option>
+            <option value="duplicate">duplicate</option>
+            <option value="active">active</option>
+          </select>
+        </label>
+        <label class="select-field">
+          <span>sort</span>
+          <select id="sortMode">
+            <option value="age">age desc</option>
+            <option value="path">paper path</option>
+            <option value="round">round desc</option>
+            <option value="id">agent name</option>
+          </select>
+        </label>
+      </section>
+
+      <section class="status-line" aria-live="polite">
+        <div id="loadStatus">loading</div>
+        <div id="ruleStatus">model - / effort -</div>
+      </section>
+
+      <section class="table-section" aria-label="active agents">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>agent</th>
+                <th>试卷</th>
+                <th>轮次</th>
+                <th>model</th>
+                <th>reasoning effort</th>
+                <th>年龄</th>
+                <th>状态</th>
+              </tr>
+            </thead>
+            <tbody id="agentRows">
+              <tr>
+                <td colspan="7" class="empty-cell">loading</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="detail-grid" aria-label="数据对照">
+        <article class="detail-panel">
+          <h2>数据源</h2>
+          <dl>
+            <div>
+              <dt>events active</dt>
+              <dd id="eventsActiveCount">-</dd>
+            </div>
+            <div>
+              <dt>active_known</dt>
+              <dd id="knownActiveCount">-</dd>
+            </div>
+            <div>
+              <dt>event rows</dt>
+              <dd id="eventRowCount">-</dd>
+            </div>
+            <div>
+              <dt>content papers</dt>
+              <dd id="catalogCount">-</dd>
+            </div>
+            <div>
+              <dt>loaded</dt>
+              <dd id="loadedAt">-</dd>
+            </div>
+          </dl>
+        </article>
+
+        <article class="detail-panel">
+          <h2>队列提示</h2>
+          <pre id="hookSummary">-</pre>
+        </article>
+
+        <article class="detail-panel detail-panel--wide">
+          <h2>对照差异</h2>
+          <pre id="diffSummary">-</pre>
+        </article>
+      </section>
+    </main>
+
+    <script src="./app.js?v=20260706-agent-list-active-fix"></script>
+  </body>
+</html>
