@@ -28,14 +28,6 @@
           <span>free slots</span>
           <strong id="freeSlots">-</strong>
         </div>
-        <div class="metric">
-          <span>overdue</span>
-          <strong id="overdueCount">-</strong>
-        </div>
-        <div class="metric">
-          <span>duplicates</span>
-          <strong id="duplicateCount">-</strong>
-        </div>
       </section>
 
       <section class="progress-panel" aria-label="当前处理进度">
@@ -73,15 +65,6 @@
           <input id="searchInput" type="search" autocomplete="off" placeholder="agent name / id / content path / year">
         </label>
         <label class="select-field">
-          <span>status</span>
-          <select id="statusFilter">
-            <option value="all">all</option>
-            <option value="overdue">overdue</option>
-            <option value="duplicate">duplicate</option>
-            <option value="active">active</option>
-          </select>
-        </label>
-        <label class="select-field">
           <span>sort</span>
           <select id="sortMode">
             <option value="age">age desc</option>
@@ -94,7 +77,6 @@
 
       <section class="status-line" aria-live="polite">
         <div id="loadStatus">loading</div>
-        <div id="ruleStatus">model - / effort -</div>
       </section>
 
       <section class="table-section" aria-label="active agents">
@@ -105,15 +87,12 @@
                 <th>agent</th>
                 <th>试卷</th>
                 <th>轮次</th>
-                <th>model</th>
-                <th>reasoning effort</th>
                 <th>年龄</th>
-                <th>状态</th>
               </tr>
             </thead>
             <tbody id="agentRows">
               <tr>
-                <td colspan="7" class="empty-cell">loading</td>
+                <td colspan="4" class="empty-cell">loading</td>
               </tr>
             </tbody>
           </table>
