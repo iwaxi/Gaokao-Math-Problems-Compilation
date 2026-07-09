@@ -15,11 +15,7 @@
 \end{problem}
 
 \begin{solution}
-解：设能被\( P \)整除的最大的三位数为\( m \)（这是可以找到的）.
-
-设能被\( P \)整除的三位数的个数为\( n = \left[ \frac{999}{P} \right] - \left[ \frac{99}{P} \right] \). 要求能被\( P \)整除的三位数的和，这个问题已变成已知首项\( m \)，公差为\( P \)，求等差列前\( n \)项和的问题了.
-
-所以 \( S = nm + \frac{n \left( n-1 \right) P}{2} \).
+解：设能被\( P \)整除的最大的三位数为\( m \)（这是可以找到的）. 设能被\( P \)整除的三位数的个数为\( n = \left[ \frac{999}{P} \right] - \left[ \frac{99}{P} \right] \). 要求能被\( P \)整除的三位数的和，这个问题已变成已知首项\( m \)，公差为\( P \)，求等差列前\( n \)项和的问题了. 所以 \( S = nm + \frac{n \left( n-1 \right) P}{2} \).
 
 (*)符号\(\left[ x \right]\)表示\( x \)的整数部分.
 \end{solution}
@@ -31,24 +27,11 @@
 
 \begin{solution}
 证明：\( n \)为奇数时，设\( n = 2k_{1} + 1 \). 因为 \( f \left( x \right) = x^{n} + a^{n} \)，用余数定理得
-\[
-\begin{aligned}
-f \left( -a \right)
-&= \left( -a \right)^{n} + a^{n} \\
-&= \left( -a \right)^{2k_{1}+1} + a^{2k_{1}+1} \\
-&= 0
-\end{aligned}
-\]
+\[ f \left( -a \right) = \left( -a \right)^{n} + a^{n} = \left( -a \right)^{2k_{1}+1} + a^{2k_{1}+1} = 0 \]
 所以 \( x^{n} + a^{n} \)能被\( x+a \)整除.
 
 \( n \)为偶数时，设\( n = 2k_{2} \). 因为
-\[
-\begin{aligned}
-f \left( -a \right)
-&= \left( -a \right)^{2k_{2}} + a^{2k_{2}} \\
-&= 2a^{2k_{2}} \neq 0
-\end{aligned}
-\]
+\[ f \left( -a \right) = \left( -a \right)^{2k_{2}} + a^{2k_{2}} = 2a^{2k_{2}} \neq 0 \]
 （\( a \neq 0 \)），所以 \( x^{n} + a^{n} \)不能被\( x+a \)整除.
 \end{solution}
 
@@ -58,18 +41,7 @@ f \left( -a \right)
 \end{problem}
 
 \begin{solution}
-解：因为 \( -\frac{\pi}{2} \le \arcsin x \le \frac{\pi}{2} \)，所以 \( \cos \left( \arcsin x \right) \ge 0 \).
-
-因为 \( -\frac{\pi}{2} \le \arcsin y \le \frac{\pi}{2} \)，所以 \( \cos \left( \arcsin y \right) \ge 0 \).
-
-所以
-\[
-\begin{aligned}
-\sin \left( \arcsin x + \arcsin y \right)
-&= \sin \left( \arcsin x \right) \cos \left( \arcsin y \right) + \cos \left( \arcsin x \right) \sin \left( \arcsin y \right) \\
-&= x\sqrt{1-y^{2}} + y\sqrt{1-x^{2}}
-\end{aligned}
-\]
+解：因为 \( -\frac{\pi}{2} \le \arcsin x \le \frac{\pi}{2} \)，所以 \( \cos \left( \arcsin x \right) \ge 0 \). 因为 \( -\frac{\pi}{2} \le \arcsin y \le \frac{\pi}{2} \)，所以 \( \cos \left( \arcsin y \right) \ge 0 \). 所以 \( \sin \left( \arcsin x + \arcsin y \right) = \sin \left( \arcsin x \right) \cos \left( \arcsin y \right) + \cos \left( \arcsin x \right) \sin \left( \arcsin y \right) = x\sqrt{1-y^{2}} + y\sqrt{1-x^{2}} \).
 \end{solution}
 
 \begin{problem}
@@ -82,31 +54,20 @@ f \left( -a \right)
 
 \bitmapfigure[max width=0.42\linewidth,max totalheight=4.8cm]{img/1957/finance/q5_solution_fig1.png}
 
-易见 \( \angle 1 = \angle 2 \)，\( \angle 1 = \angle 3 \).
-
-所以 \( \angle 2 = \angle 3 \)，所以 \( EG = CE = BD \).
-
-可证：\( \triangle BDF \cong \triangle GEF \)（\( a,S,a \)），所以 \( DF = EF \).
+易见 \( \angle 1 = \angle 2 \)，\( \angle 1 = \angle 3 \). 所以 \( \angle 2 = \angle 3 \)，所以 \( EG = CE = BD \). 可证：\( \triangle BDF \cong \triangle GEF \)（\( a,S,a \)），所以 \( DF = EF \).
 \end{solution}
 
 \begin{problem}
-已知\( PA \)、\( PB \)、\( DC \)皆为\( \odot O \)之切线，\( \angle APB = 40^\circ \)，\( A \)、\( E \)、\( B \)为切点. 求\( \angle COD \).
+已知\( PA \)，\( PB \)，\( DC \)皆为\( \odot O \)之切线，\( \angle APB = 40^\circ \)，\( A \)，\( E \)，\( B \)为切点. 求\( \angle COD \).
 
 \end{problem}
 
 \begin{solution}
-解：连\( OA \)、\( OB \)、\( OE \).
+解：连\( OA \)，\( OB \)，\( OE \).
 
 \bitmapfigure[max width=0.42\linewidth,max totalheight=4.8cm]{img/1957/finance/q6_solution_fig1.png}
 
-因为 \( A \)、\( P \)、\( B \)、\( O \)共圆，所以 \( \angle AOB = 180^\circ - 40^\circ = 140^\circ \).
-
-因为 \( CD \)、\( CA \)与\( \odot O \)相切，所以 \( \angle 1 = \angle 2 \). 同理 \( \angle 3 = \angle 4 \).
-
-所以
-\[
-\angle COD = \frac{1}{2} \left( \angle 1 + \angle 2 + \angle 3 + \angle 4 \right) = 70^\circ
-\]
+因为 \( A \)，\( P \)，\( B \)，\( O \)共圆，所以 \( \angle AOB = 180^\circ - 40^\circ = 140^\circ \). 因为 \( CD \)，\( CA \)与\( \odot O \)相切，所以 \( \angle 1 = \angle 2 \). 同理 \( \angle 3 = \angle 4 \). 所以 \( \angle COD = \frac{1}{2} \left( \angle 1 + \angle 2 + \angle 3 + \angle 4 \right) = 70^\circ \).
 \end{solution}
 
 \begin{problem}
@@ -115,11 +76,7 @@ f \left( -a \right)
 \end{problem}
 
 \begin{solution}
-解：\( \left( 4^{x} \right)^{2} + 4 \left( 4^{x} \right) - 96 = 0 \).
-
-所以 \( 4^{x} = -2 \pm 10 \). 因为 \( 4^{x} > 0 \)，所以 \( 4^{x} = 8 \).
-
-所以 \( x = \frac{3}{2} \).
+解：\( \left( 4^{x} \right)^{2} + 4 \left( 4^{x} \right) - 96 = 0 \). 所以 \( 4^{x} = -2 \pm 10 \). 因为 \( 4^{x} > 0 \)，所以 \( 4^{x} = 8 \). 所以 \( x = \frac{3}{2} \).
 \end{solution}
 
 \begin{problem}
@@ -128,17 +85,7 @@ f \left( -a \right)
 \end{problem}
 
 \begin{solution}
-证明一：因为 \( \sin A = \sin \left( B+C \right) = \sin B \cos C + \cos B \sin C \)，所以 \( \cos B \sin C = \sin B \cos C \).
+证明一：因为 \( \sin A = \sin \left( B+C \right) = \sin B \cos C + \cos B \sin C \)，所以 \( \cos B \sin C = \sin B \cos C \). 所以 \( \sin \left( B-C \right) = 0 \)，所以 \( B = C \). 所以 \( \triangle ABC \)为等腰三角形.
 
-所以 \( \sin \left( B-C \right) = 0 \)，所以 \( B = C \).
-
-所以 \( \triangle ABC \)为等腰三角形.
-
-证明二：因为 \( 2 \sin B \cos C = \sin \left( B+C \right) + \sin \left( B-C \right) \).
-
-又 \( \sin \left( B+C \right) = \sin A = 2 \sin B \cos C \).
-
-所以 \( \sin \left( B-C \right) = 0 \)，所以 \( B = C \).
-
-所以 \( \triangle ABC \)为等腰三角形.
+证明二：因为 \( 2 \sin B \cos C = \sin \left( B+C \right) + \sin \left( B-C \right) \). 又 \( \sin \left( B+C \right) = \sin A = 2 \sin B \cos C \). 所以 \( \sin \left( B-C \right) = 0 \)，所以 \( B = C \). 所以 \( \triangle ABC \)为等腰三角形.
 \end{solution}

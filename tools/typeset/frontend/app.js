@@ -94,7 +94,7 @@ async function load() {
     manifest.forEach(r => { const s = parsed.statuses.get(r.contentPath) || r.status; if (s in counts) counts[s]++; });
     state.rows = rows;
     state.stats = { active: rows.length, free: Math.max(0, MAX - rows.length), progress: { ...counts, total: counts.completed + counts.processing + counts.unprocessed }, loadedAt: new Date().toLocaleString() };
-    render();
+    try { render(); } catch (e) { setText("loadStatus", `render: ${e.message}`); }
   } catch (e) {
     setText("loadStatus", `failed: ${e.message}`);
   } finally {
