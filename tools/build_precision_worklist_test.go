@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -87,6 +88,26 @@ func TestBestSourcePDFDoesNotUseYearOnlyWhenAmbiguous(t *testing.T) {
 	got := bestSourcePDF("content/2026/tianjin.tex", "2026年天津卷", 2026, pdfs)
 	if got != "" {
 		t.Fatalf("ambiguous year-only match = %q, want empty", got)
+	}
+}
+
+func TestBestSourcePDFMapsRepositoryNamingForMissingSources(t *testing.T) {
+	tests := []struct {
+		content string
+		title   string
+		year    int
+		pdf     string
+	}{
+		{"content/1991/sannan.tex", "1991年三南卷", 1991, "source/普通高考/1991/1991三南(湖南,海南,云南).pdf"},
+		{"content/2020/new_gaokao_paper_1.tex", "2020年新高考I卷", 2020, "source/普通高考/2020/2020新高考1(山东).pdf"},
+		{"content/2021/new_gaokao_paper_2.tex", "2021年新高考II卷", 2021, "source/普通高考/2021/2021新高考2(海南,辽宁,重庆).pdf"},
+		{"content/2024/national_paper_a_liberal.tex", "2024年全国甲卷（文）", 2024, "source/普通高考/2024/2024全国文(西藏,四川,内蒙古,陕西,青海,宁夏).pdf"},
+		{"content/2024/national_paper_a_science.tex", "2024年全国甲卷（理）", 2024, "source/普通高考/2024/2024全国理(西藏,四川,内蒙古,陕西,青海,宁夏).pdf"},
+	}
+	for _, tt := range tests {
+		if got := bestSourcePDF(tt.content, tt.title, tt.year, []string{tt.pdf, filepath.Join(filepath.Dir(tt.pdf), fmt.Sprintf("%d北京.pdf", tt.year))}); got != tt.pdf {
+			t.Errorf("bestSourcePDF(%q) = %q, want %q", tt.content, got, tt.pdf)
+		}
 	}
 }
 

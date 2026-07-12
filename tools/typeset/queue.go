@@ -37,6 +37,7 @@ func main() {
 	maxActive := flag.Int("max-active", 32, "max concurrent agents")
 	staleMin := flag.Int("stale-min", 30, "stale timeout minutes")
 	initFlag := flag.Bool("init", false, "initialize manifest from worklist")
+	syncWorklist := flag.Bool("sync-worklist", false, "append worklist rows missing from an existing manifest")
 	sortOrder := flag.String("sort", "asc", "candidate sort: asc (old→new) or desc (new→old)")
 	flag.Parse()
 
@@ -51,6 +52,28 @@ func main() {
 		}
 		fmt.Fprintf(os.Stderr, "initialized %s\n", *manifestPath)
 		return
+	}
+	if *syncWorklist {
+		if *worklistPath == "" {
+			fmt.Fprintln(os.Stderr, "-sync-worklist requires -worklist")
+			os.Exit(2)
+		}
+		manifest, err := readManifest(*manifestPath)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		worklist, err := readWorklist(*worklistPath)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		manifest, added := appendMissingWorklistRows(manifest, worklist)
+		if err := writeManifest(*manifestPath, manifest); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		fmt.Fprintf(os.Stderr, "synced %s added=%d\n", *manifestPath, added)
 	}
 
 	plan, err := runQueue(*manifestPath, *eventsPath, *worklistPath, *maxActive, *staleMin, *sortOrder)
@@ -73,6 +96,28 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
+}
+
+func appendMissingWorklistRows(manifest, worklist []manifestRow) ([]manifestRow, int) {
+	seen := make(map[string]bool, len(manifest))
+	for _, row := range manifest {
+		seen[row.ContentPath] = true
+	}
+	added := 0
+	for _, row := range worklist {
+		if seen[row.ContentPath] {
+			continue
+		}
+		manifest = append(manifest, manifestRow{
+			ContentPath: row.ContentPath,
+			SourcePDF:   row.SourcePDF,
+			Status:      "unprocessed",
+			AgentID:     "-",
+		})
+		seen[row.ContentPath] = true
+		added++
+	}
+	return manifest, added
 }
 
 // ---- init ----

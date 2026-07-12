@@ -305,7 +305,6 @@ x(x-1), & x\in(0,1],\\
 
 \begin{solution}
 该半正多面体可看成三层结构，每层有 \(8\) 个面，再加上下两个面，所以共有 \(3\times8+2=26\) 个面.
-
 设棱长为 \(x\)，由图中等腰直角三角形关系得 \(x+2\cdot\dfrac{\sqrt2}{2}x=1\)，即 \((\sqrt2+1)x=1\)，所以 \(x=\sqrt2-1\). 故答案为 \(26\) 和 \(\sqrt2-1\).
 \end{solution}
 \section{解答题}
@@ -373,7 +372,6 @@ x(x-1), & x\in(0,1],\\
 
 \begin{solution}
 （1）由 \(4a_{n+1}=3a_n-b_n+4\)，\(4b_{n+1}=3b_n-a_n-4\) 相加得 \(4(a_{n+1}+b_{n+1})=2(a_n+b_n)+0\)，即 \(a_{n+1}+b_{n+1}=\frac12(a_n+b_n)\). 因为 \(a_1+b_1=1\)，所以 \(\{a_n+b_n\}\) 是首项为 \(1\)，公比为 \(\dfrac12\) 的等比数列.
-
 两式相减得 \(4(a_{n+1}-b_{n+1})=4(a_n-b_n)+8\)，即 \(a_{n+1}-b_{n+1}=a_n-b_n+2\). 因为 \(a_1-b_1=1\)，所以 \(\{a_n-b_n\}\) 是首项为 \(1\)，公差为 \(2\) 的等差数列.
 
 （2）由（1）得 \(a_n+b_n=\left(\frac12\right)^{n-1}\)，\(a_n-b_n=1+2(n-1)=2n-1\). 因此 \(a_n=\frac12\left[\left(\frac12\right)^{n-1}+2n-1\right]=2^{-n}+n-\frac12\)，\(b_n=\frac12\left[\left(\frac12\right)^{n-1}-(2n-1)\right]=2^{-n}-n+\frac12\).
@@ -390,9 +388,7 @@ x(x-1), & x\in(0,1],\\
 \end{problem}
 
 \begin{solution}
-（1）函数 \(f(x)\) 的定义域为 \((0,1)\cup(1,+\infty)\).
-
-求导得 \(f'(x)=\frac1x+\frac{2}{(x-1)^2}>0\)（\(x>0,\ x\ne1\)），所以 \(f(x)\) 在 \((0,1)\) 和 \((1,+\infty)\) 上都单调递增.
+（1）函数 \(f(x)\) 的定义域为 \((0,1)\cup(1,+\infty)\). 求导得 \(f'(x)=\frac1x+\frac{2}{(x-1)^2}>0\)（\(x>0,\ x\ne1\)），所以 \(f(x)\) 在 \((0,1)\) 和 \((1,+\infty)\) 上都单调递增.
 
 在 \((0,1)\) 上，取 \(x=\dfrac1{\e^2},\dfrac1{\e}\)，则 \(f\left(\dfrac1{\e^2}\right)<0\)，\(f\left(\dfrac1{\e}\right)>0\)，故 \(f(x)\) 在 \((0,1)\) 上有且仅有一个零点.
 
@@ -400,13 +396,7 @@ x(x-1), & x\in(0,1],\\
 
 因此 \(f(x)\) 有且仅有两个零点.
 
-（2）因为 \(x_0\) 是 \(f(x)\) 的零点，所以 \(\ln x_0=\frac{x_0+1}{x_0-1}\). 曲线 \(y=\ln x\) 的导数为 \(y'=\frac1x\).
-
-曲线 \(y=\ln x\) 在点 \(A(x_0,\ln x_0)\) 处的切线方程为 \(y-\ln x_0=\frac1{x_0}(x-x_0)\)，即 \(y=\frac1{x_0}x-1+\ln x_0=\frac1{x_0}x+\frac{2}{x_0-1}\).
-
-而曲线 \(y=\e^x\) 在点 \(\left(\ln\frac1{x_0},\frac1{x_0}\right)\) 处的切线方程为 \(y-\frac1{x_0}=\frac1{x_0}\left(x-\ln\frac1{x_0}\right)=\frac1{x_0}x+\frac{2}{x_0-1}\).
-
-故曲线 \(y=\ln x\) 在点 \(A(x_0,\ln x_0)\) 处的切线也是曲线 \(y=\e^x\) 的切线.
+（2）因为 \(x_0\) 是 \(f(x)\) 的零点，所以 \(\ln x_0=\frac{x_0+1}{x_0-1}\). 曲线 \(y=\ln x\) 的导数为 \(y'=\frac1x\). 曲线 \(y=\ln x\) 在点 \(A(x_0,\ln x_0)\) 处的切线方程为 \(y-\ln x_0=\frac1{x_0}(x-x_0)\)，即 \(y=\frac1{x_0}x-1+\ln x_0=\frac1{x_0}x+\frac{2}{x_0-1}\). 而曲线 \(y=\e^x\) 在点 \(\left(\ln\frac1{x_0},\frac1{x_0}\right)\) 处的切线方程为 \(y-\frac1{x_0}=\frac1{x_0}\left(x-\ln\frac1{x_0}\right)=\frac1{x_0}x+\frac{2}{x_0-1}\). 故曲线 \(y=\ln x\) 在点 \(A(x_0,\ln x_0)\) 处的切线也是曲线 \(y=\e^x\) 的切线.
 \end{solution}
 
 \begin{problem}
@@ -431,13 +421,9 @@ x(x-1), & x\in(0,1],\\
 \bitmapfigure[max width=0.55\linewidth,max totalheight=4.8cm]{img/2019/hainan_science/q21_solution_fig1.png}
 
 直线 \(QE\) 的方程为 \(y=\frac{y_0}{2x_0}(x-x_0)\). 它与椭圆 \(\frac{x^2}{4}+\frac{y^2}{2}=1\) 联立，消去 \(y\) 得 \(\left(2x_0^2+y_0^2\right)x^2-2x_0y_0^2x+x_0^2y_0^2-8x_0^2=0\). 因为点 \(Q\) 在椭圆上，所以 \(x=-x_0\) 是上式的一个根，于是 \(-x_0x_G=\frac{x_0^2y_0^2-8x_0^2}{2x_0^2+y_0^2}\)，从而 \(x_G=\frac{\left(8-y_0^2\right)x_0}{2x_0^2+y_0^2}\). 又 \(y_G=\frac{y_0}{2x_0}(x_G-x_0)=\frac{y_0\left(4-x_0^2-y_0^2\right)}{2x_0^2+y_0^2}\).
-
 所以 \(k_{PG}=\frac{y_G-y_0}{x_G-x_0}=\frac{\frac{y_0\left(4-x_0^2-y_0^2\right)}{2x_0^2+y_0^2}-y_0}{\frac{\left(8-y_0^2\right)x_0}{2x_0^2+y_0^2}-x_0}=\frac{y_0\left(4-3x_0^2-2y_0^2\right)}{2x_0\left(4-y_0^2-x_0^2\right)}\). 把 \(x_0^2+2y_0^2=4\) 代入上式，得 \(k_{PG}=-\frac{x_0}{y_0}\). 而 \(k_{PQ}=\frac{y_0}{x_0}\)，故 \(k_{PQ}k_{PG}=-1\). 所以 \(PQ\perp PG\)，故 \(\triangle PQG\) 是直角三角形.
 
-（2）\(S_{\triangle PQG}=\frac12|PE|\left(x_G-x_Q\right)=\frac12y_0\left(x_G+x_0\right)\). 因此 \(S_{\triangle PQG}=\frac12y_0\left[\frac{\left(8-y_0^2\right)x_0}{2x_0^2+y_0^2}+x_0\right]=\frac{y_0x_0\left(4+x_0^2\right)}{2x_0^2+y_0^2}=\frac{y_0x_0\left(x_0^2+2y_0^2+x_0^2\right)}{2x_0^2+y_0^2}=\frac{2y_0x_0\left(x_0^2+y_0^2\right)}{2x_0^2+y_0^2}=\frac{8y_0x_0\left(x_0^2+y_0^2\right)}{\left(2x_0^2+y_0^2\right)\left(x_0^2+2y_0^2\right)}\).
-
-令 \(t=\frac{x_0}{y_0}+\frac{y_0}{x_0}\ge2\)，则 \(S_{\triangle PQG}=\frac{8t}{2t^2+1}=\frac{8}{2t+\frac1t}\). 因为函数 \(g(t)=2t+\frac1t\) 在 \([2,+\infty)\) 上单调递增，所以 \(g(t)\ge g(2)=\frac92\). 于是 \(S_{\triangle PQG}\le\frac{8}{9/2}=\frac{16}{9}\). 当 \(t=2\) 时取等号，此时 \(x_0=y_0\).
-
+（2）\(S_{\triangle PQG}=\frac12|PE|\left(x_G-x_Q\right)=\frac12y_0\left(x_G+x_0\right)\). 因此 \(S_{\triangle PQG}=\frac12y_0\left[\frac{\left(8-y_0^2\right)x_0}{2x_0^2+y_0^2}+x_0\right]=\frac{y_0x_0\left(4+x_0^2\right)}{2x_0^2+y_0^2}=\frac{y_0x_0\left(x_0^2+2y_0^2+x_0^2\right)}{2x_0^2+y_0^2}=\frac{2y_0x_0\left(x_0^2+y_0^2\right)}{2x_0^2+y_0^2}=\frac{8y_0x_0\left(x_0^2+y_0^2\right)}{\left(2x_0^2+y_0^2\right)\left(x_0^2+2y_0^2\right)}\). 令 \(t=\frac{x_0}{y_0}+\frac{y_0}{x_0}\ge2\)，则 \(S_{\triangle PQG}=\frac{8t}{2t^2+1}=\frac{8}{2t+\frac1t}\). 因为函数 \(g(t)=2t+\frac1t\) 在 \([2,+\infty)\) 上单调递增，所以 \(g(t)\ge g(2)=\frac92\). 于是 \(S_{\triangle PQG}\le\frac{8}{9/2}=\frac{16}{9}\). 当 \(t=2\) 时取等号，此时 \(x_0=y_0\).
 故 \(\triangle PQG\) 面积的最大值为 \(\dfrac{16}{9}\).
 \end{solution}
 

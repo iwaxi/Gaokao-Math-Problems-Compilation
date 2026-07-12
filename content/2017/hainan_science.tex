@@ -415,28 +415,24 @@ k & 3.841 & 6.635 & 10.828
  \(x=\lambda\)，\(y=1\)，\(z=\sqrt3-\sqrt3\lambda\).
 由上两式得
 \[
-\left\{
-\begin{aligned}
-x&=1+\frac{\sqrt2}{2},\\
-y&=1,\\
-z&=-\frac{\sqrt6}{2}
-\end{aligned}
-\right.
+\begin{cases}
+x=1+\frac{\sqrt2}{2},\\
+y=1,\\
+z=-\frac{\sqrt6}{2}
+\end{cases}
 \quad \text{（舍去）},\qquad
-\left\{
-\begin{aligned}
-x&=1-\frac{\sqrt2}{2},\\
-y&=1,\\
-z&=\frac{\sqrt6}{2}
-\end{aligned}
-\right.
+\begin{cases}
+x=1-\frac{\sqrt2}{2},\\
+y=1,\\
+z=\frac{\sqrt6}{2}
+\end{cases}
 \]
 所以
  \(M\left(1-\frac{\sqrt2}{2},1,\frac{\sqrt6}{2}\right)\)，
 从而
  \(\overrightarrow{AM}=\left(1-\frac{\sqrt2}{2},1,\frac{\sqrt6}{2}\right)\).
 设 \(\bs m=(x_0,y_0,z_0)\) 是平面 \(ABM\) 的法向量，则
- \(\left\{\begin{aligned}\bs m\cdot\overrightarrow{AM}&=0,\\ \bs m\cdot\overrightarrow{AB}&=0\end{aligned}\right.\quad \text{即} \quad \left\{\begin{aligned}(2-\sqrt2)x_0+2y_0+\sqrt6z_0&=0,\\ x_0&=0\end{aligned}\right.\).
+ \(\begin{cases}\bs m\cdot\overrightarrow{AM}=0,\\ \bs m\cdot\overrightarrow{AB}=0\end{cases}\quad \text{即} \quad \begin{cases}(2-\sqrt2)x_0+2y_0+\sqrt6z_0=0,\\ x_0=0\end{cases}\).
 所以可取 \(\bs m=(0,-\sqrt6,2)\). 于是
  \(\cos\varphi=\dfrac{\bs m\cdot\bs n}{|\bs m||\bs n|}=\dfrac{\sqrt{10}}{5}\).
 因此二面角 \(M-AB-D\) 的余弦值为 \(\dfrac{\sqrt{10}}{5}\).
@@ -475,29 +471,21 @@ z&=\frac{\sqrt6}{2}
 
 \begin{solution}
 （1）\(f(x)\) 的定义域为 \((0,+\infty)\).
-
 设 \(g(x)=ax-a-\ln x\)，则 \(f(x)=xg(x)\)，\(f(x)\ge0\) 等价于 \(g(x)\ge0\).
-
 因为 \(g(1)=0\)，\(g(x)\ge0\)，故 \(g'(1)=0\). 而 \(g'(x)=a-\dfrac1x\)，
 所以 \(g'(1)=a-1\)，得 \(a=1\).
-
 若 \(a=1\)，则
  \(g'(x)=1-\dfrac1x\).
 当 \(0<x<1\) 时，\(g'(x)<0\)，\(g(x)\) 单调递减；当 \(x>1\) 时，\(g'(x)>0\)，\(g(x)\) 单调递增. 所以 \(x=1\) 是 \(g(x)\) 的极小值点，故 \(g(x)\ge g(1)=0\).
-
 综上，\(a=1\).
 
 （2）由（1）知 \(f(x)=x^2-x-x\ln x\)，\(f'(x)=2x-2-\ln x\).
 设 \(h(x)=2x-2-\ln x\)，则 \(h'(x)=2-\dfrac1x\).
 当 \(x\in\left(0,\frac12\right)\) 时，\(h'(x)<0\)；当 \(x\in\left(\frac12,+\infty\right)\) 时，\(h'(x)>0\)，所以 \(h(x)\) 在 \(\left(0,\frac12\right)\) 单调递减，在 \(\left(\frac12,+\infty\right)\) 单调递增.
-
 又 \(h\left(\e^{-2}\right)>0\)，\(h\left(\frac12\right)<0\)，\(h(1)=0\)，所以 \(h(x)\) 在 \(\left(0,\frac12\right)\) 有唯一零点 \(x_0\)，在 \(\left[\frac12,+\infty\right)\) 有唯一零点 \(1\)，且当 \(x\in(0,x_0)\) 时，\(h(x)>0\)；当 \(x\in(x_0,1)\) 时，\(h(x)<0\)；当 \(x\in(1,+\infty)\) 时，\(h(x)>0\).
-
 因为 \(f'(x)=h(x)\)，所以 \(x=x_0\) 是 \(f(x)\) 的唯一极大值点.
-
 由 \(f'(x_0)=0\) 得 \(\ln x_0=2(x_0-1)\)，故 \(f(x_0)=x_0(1-x_0)\).
 由 \(x_0\in(0,1)\) 得 \(f(x_0)<\dfrac14\).
-
 因为 \(x=x_0\) 是 \(f(x)\) 在 \((0,1)\) 的最大值点，由 \(\e^{-1}\in(0,1)\)，\(f'\left(\e^{-1}\right)\ne0\) 得 \(f(x_0)>f\left(\e^{-1}\right)=\e^{-2}\).
 所以 \(\e^{-2}<f(x_0)<2^{-2}\).
 \end{solution}
@@ -525,7 +513,6 @@ z&=\frac{\sqrt6}{2}
 于是 \(\triangle OAB\) 面积
  \(S=\dfrac12\lvert OA\rvert\cdot\rho_B\cdot\left|\sin\angle AOB\right|=4\cos\alpha\cdot\left|\sin\left( \alpha-\dfrac{\pi}{3} \right)\right|=2\left|\sin\left( 2\alpha-\dfrac{\pi}{3} \right)-\dfrac{\sqrt3}{2}\right|\le2+\sqrt3\).
 当 \(\alpha=-\dfrac{\pi}{12}\) 时，\(S\) 取得最大值 \(2+\sqrt3\).
-
 所以 \(\triangle OAB\) 面积的最大值为 \(2+\sqrt3\).
 \end{solution}
 
