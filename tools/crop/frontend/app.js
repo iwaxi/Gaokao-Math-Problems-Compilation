@@ -1,117 +1,310 @@
-// Domain: "typeset" or "crop"
 const DOMAIN = document.title.includes("裁图") ? "crop" : "typeset";
 const SOURCES = { manifest: "../manifest.tsv", events: "../events.tsv" };
-const MAX = 32;
-const state = { rows: [], stats: null, query: "", sort: "age" };
+const MAX_ACTIVE = 32;
+const OVERDUE_MINUTES = 30;
+const AUTO_REFRESH_MS = 10_000;
+
+const state = {
+  rows: [],
+  stats: null,
+  query: "",
+  sort: "age",
+  status: "all",
+  autoRefresh: true,
+  timer: null,
+};
+
 const $ = (id) => document.getElementById(id);
-const setText = (id, val) => { const el = $(id); if (el) el.textContent = val; };
-const setHTML = (id, val) => { const el = $(id); if (el) el.innerHTML = val; };
+const setText = (id, value) => { const el = $(id); if (el) el.textContent = value; };
+const setHTML = (id, value) => { const el = $(id); if (el) el.innerHTML = value; };
+const escapeHTML = (value) => String(value ?? "").replace(/[&<>"']/g, (ch) => ({
+  "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;",
+}[ch]));
 
 function parseManifest(text) {
   const rows = [];
-  text.split(/\r?\n/).forEach((line, idx) => {
-    const f = line.trim().split("\t");
-    if (!f[0] || (idx === 0 && f[0] === "content_path")) return;
-    if (f.length < 4) return;
-    rows.push({ contentPath: f[0], sourcePdf: f[1], status: f[2], agentId: f[3] === "-" ? "" : f[3] });
+  text.split(/\r?\n/).forEach((line, index) => {
+    const fields = line.split("\t");
+    if (!fields[0] || (index === 0 && fields[0] === "content_path") || fields.length < 4) return;
+    rows.push({
+      contentPath: fields[0].trim(),
+      sourcePdf: fields[1].trim(),
+      status: fields[2].trim(),
+      agentId: fields[3].trim() === "-" ? "" : fields[3].trim(),
+    });
   });
   return rows;
 }
 
 function parseEvents(text) {
-  const active = new Map(), rounds = new Map(), statuses = new Map();
+  const activeById = new Map();
+  const rounds = new Map();
+  const latestStatus = new Map();
+  let eventRows = 0;
+
   text.split(/\r?\n/).forEach((line) => {
-    const f = line.trim().split("\t");
-    if (!f[0] || f[0] === "timestamp") return;
-    const [ev, p, id] = [f[1], f[2], f[3]];
-    if (ev === "activate" && id) {
-      rounds.set(p, (rounds.get(p) || 0) + 1);
-      active.set(id, { agentId: id, contentPath: p, round: rounds.get(p), startedAt: uuidV7Date(id) });
-    } else if (ev === "complete" && id) { active.delete(id); }
-    else if (ev === "pass" && p) { active.forEach((a, k) => { if (a.contentPath === p) active.delete(k); }); statuses.set(p, "completed"); }
-    else if (["block", "risk"].includes(ev) && p) statuses.set(p, ev);
+    const fields = line.split("\t");
+    if (!fields[0] || fields[0] === "timestamp" || fields.length < 4) return;
+    eventRows++;
+    const [timestamp, event, contentPath, agentId] = fields;
+
+    if (event === "activate" && agentId) {
+      const round = (rounds.get(contentPath) || 0) + 1;
+      rounds.set(contentPath, round);
+      activeById.set(agentId, {
+        agentId,
+        contentPath,
+        round,
+        startedAt: parseTimestamp(timestamp),
+      });
+      latestStatus.set(contentPath, "processing");
+      return;
+    }
+
+    if (event === "complete" && agentId) {
+      activeById.delete(agentId);
+      latestStatus.set(contentPath, "processing");
+      return;
+    }
+
+    if (event === "pass" && contentPath) {
+      for (const [id, row] of activeById) {
+        if (row.contentPath === contentPath) activeById.delete(id);
+      }
+      latestStatus.set(contentPath, "completed");
+      return;
+    }
+
+    if (event === "block" && contentPath) latestStatus.set(contentPath, "processing");
   });
-  return { rows: Array.from(active.values()), statuses };
+
+  return { activeById, rounds, latestStatus, eventRows };
 }
 
-function uuidV7Date(id) {
-  const h = String(id).replaceAll("-", "");
-  if (h.length < 12) return null;
-  const ms = Number.parseInt(h.slice(0, 12), 16);
-  return Number.isFinite(ms) && ms > 1_600_000_000_000 ? new Date(ms) : null;
+function parseTimestamp(value) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
 }
 
-function fmtAge(d) {
-  if (!d) return "-";
-  const m = Math.max(0, Math.floor((Date.now() - d) / 60000));
-  return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`;
+function fmtAge(date) {
+  if (!date) return "未知";
+  const minutes = Math.max(0, Math.floor((Date.now() - date.getTime()) / 60_000));
+  if (minutes >= 1440) return `${Math.floor(minutes / 1440)}d ${Math.floor((minutes % 1440) / 60)}h`;
+  if (minutes >= 60) return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+  return `${minutes}m`;
 }
 
-function compactPath(p) {
-  const parts = p.split("/");
-  return parts.length >= 2 ? `${parts[1]} / ${parts.at(-1).replace(/\.tex$/, "")}` : p;
+function agentLabel(agentId) {
+  return agentId.split("/").filter(Boolean).at(-1) || agentId;
+}
+
+function paperLabel(contentPath) {
+  const parts = contentPath.split("/");
+  const file = (parts.at(-1) || contentPath).replace(/\.tex$/, "");
+  const year = parts.length > 1 ? parts[1] : "";
+  return year ? `${year} · ${file}` : file;
+}
+
+function rowStatus(row) {
+  if (row.ageM == null) return "unknown";
+  return row.ageM >= OVERDUE_MINUTES ? "overdue" : "normal";
+}
+
+function buildActiveRows(manifest, events) {
+  const manifestById = new Map(manifest.filter((row) => row.agentId).map((row) => [row.agentId, row]));
+  const ids = new Set([...events.activeById.keys(), ...manifestById.keys()]);
+
+  return [...ids].map((agentId) => {
+    const eventRow = events.activeById.get(agentId);
+    const manifestRow = manifestById.get(agentId);
+    const contentPath = eventRow?.contentPath || manifestRow?.contentPath || "-";
+    const startedAt = eventRow?.startedAt || null;
+    return {
+      agentId,
+      contentPath,
+      round: eventRow?.round || events.rounds.get(contentPath) || 1,
+      startedAt,
+      ageM: startedAt ? Math.max(0, Math.floor((Date.now() - startedAt.getTime()) / 60_000)) : null,
+      source: eventRow && manifestRow ? "both" : eventRow ? "events" : "manifest",
+    };
+  });
+}
+
+function countProgress(manifest, events) {
+  const counts = { completed: 0, processing: 0, unprocessed: 0 };
+  manifest.forEach((row) => {
+    const status = events.latestStatus.get(row.contentPath) || row.status;
+    if (status in counts) counts[status]++;
+  });
+  return { ...counts, total: counts.completed + counts.processing + counts.unprocessed };
 }
 
 function render() {
-  const s = state.stats;
-  if (!s) return;
-  setText("activeCount", s.active);
-  setText("freeSlots", s.free);
-  setText("progressTotal", `${s.progress.total} 份`);
-  setText("processedCount", s.progress.completed);
-  setText("processingCount", s.progress.processing);
-  setText("pendingCount", s.progress.unprocessed);
-  ["processedBar","processingBar","pendingBar"].forEach(id => {
-    const el = $(id); if (el) el.style.width = `${(s.progress[id.replace("Bar","")] / (s.progress.total || 1)) * 100}%`;
-  });
-  setText("loadStatus", `${DOMAIN} @ ${s.loadedAt}`);
+  if (!state.stats) return;
+  const stats = state.stats;
+  const progress = stats.progress;
+  const completionPercent = progress.total ? (progress.completed / progress.total) * 100 : 0;
+  const capacityPercent = Math.round((stats.active / MAX_ACTIVE) * 100);
 
-  const q = state.query.toLowerCase();
-  let rows = state.rows.filter(r => !q || `${r.agentId} ${r.contentPath}`.toLowerCase().includes(q));
-  if (state.sort === "path") rows.sort((a, b) => a.contentPath.localeCompare(b.contentPath));
-  else rows.sort((a, b) => (b.ageM ?? -1) - (a.ageM ?? -1));
+  setText("activeCount", stats.active);
+  setText("freeSlots", Math.max(0, MAX_ACTIVE - stats.active));
+  setText("capacityPercent", `${capacityPercent}%`);
+  setText("progressPercent", `${completionPercent.toFixed(1)}%`);
+  setText("progressTotal", `共 ${progress.total} 份`);
+  setText("processedCount", progress.completed);
+  setText("processingCount", progress.processing);
+  setText("pendingCount", progress.unprocessed);
 
-  setHTML("agentRows", rows.length
-    ? rows.map(r => `<tr>
-        <td><strong title="${r.agentId}">${r.agentId.slice(0, 12)}…</strong></td>
-        <td>${compactPath(r.contentPath)}</td>
-        <td>round ${r.round}</td>
-        <td>${fmtAge(r.startedAt)}</td>
-      </tr>`).join("")
-    : `<tr><td colspan="4" class="empty-cell">no active agents</td></tr>`);
+  $("processedBar").style.width = `${(progress.completed / (progress.total || 1)) * 100}%`;
+  $("processingBar").style.width = `${(progress.processing / (progress.total || 1)) * 100}%`;
+  $("pendingBar").style.width = `${(progress.unprocessed / (progress.total || 1)) * 100}%`;
+
+  let rows = [...state.rows];
+  const query = state.query.toLowerCase();
+  if (query) rows = rows.filter((row) => `${row.agentId} ${row.contentPath}`.toLowerCase().includes(query));
+  if (state.status !== "all") rows = rows.filter((row) => rowStatus(row) === state.status);
+
+  const sorters = {
+    age: (a, b) => (b.ageM ?? -1) - (a.ageM ?? -1),
+    path: (a, b) => a.contentPath.localeCompare(b.contentPath),
+    round: (a, b) => b.round - a.round || a.contentPath.localeCompare(b.contentPath),
+    id: (a, b) => a.agentId.localeCompare(b.agentId),
+  };
+  rows.sort(sorters[state.sort] || sorters.age);
+
+  setText("visibleCount", `${rows.length} / ${state.rows.length}`);
+  setHTML("agentRows", rows.length ? rows.map(renderRow).join("") : '<tr><td colspan="5" class="empty-cell">没有匹配的活跃代理</td></tr>');
+}
+
+function renderRow(row) {
+  const status = rowStatus(row);
+  const statusMeta = {
+    normal: ["运行中", "active"],
+    overdue: ["已超时", "overdue"],
+    unknown: ["年龄未知", "unknown"],
+  }[status];
+
+  return `<tr>
+    <td class="agent-cell">
+      <span class="agent-name" title="${escapeHTML(row.agentId)}">${escapeHTML(agentLabel(row.agentId))}</span>
+      <span class="agent-id">${escapeHTML(row.agentId)}</span>
+    </td>
+    <td class="paper-cell">
+      <span class="paper-name">${escapeHTML(paperLabel(row.contentPath))}</span>
+      <span class="paper-path">${escapeHTML(row.contentPath)}</span>
+    </td>
+    <td class="round-cell">${row.round}</td>
+    <td class="age-cell">${fmtAge(row.startedAt)}</td>
+    <td class="status-cell"><span class="badge badge--${statusMeta[1]}">${statusMeta[0]}</span></td>
+  </tr>`;
+}
+
+function renderDiagnostics(manifest, events, rows, loadedAt) {
+  const manifestActive = manifest.filter((row) => row.agentId).length;
+  const eventsActive = events.activeById.size;
+  const eventOnly = rows.filter((row) => row.source === "events");
+  const manifestOnly = rows.filter((row) => row.source === "manifest");
+  const inSync = eventOnly.length === 0 && manifestOnly.length === 0;
+
+  setText("eventsActiveCount", eventsActive);
+  setText("knownActiveCount", manifestActive);
+  setText("eventRowCount", events.eventRows);
+  setText("catalogCount", manifest.length);
+  setText("loadedAt", loadedAt.toLocaleString("zh-CN", { hour12: false }));
+  setText("diagnosticSummary", inSync ? "状态源一致" : `${eventOnly.length + manifestOnly.length} 项差异`);
+
+  const lines = [];
+  if (eventOnly.length) lines.push("仅 events:", ...eventOnly.map((row) => `  ${row.agentId}  ${row.contentPath}`));
+  if (manifestOnly.length) lines.push("仅 manifest:", ...manifestOnly.map((row) => `  ${row.agentId}  ${row.contentPath}`));
+  setText("diffSummary", lines.length ? lines.join("\n") : "manifest 与 events 的 active agent 一致。");
+
+  const notice = $("syncNotice");
+  notice.className = `sync-notice ${inSync ? "sync-notice--ok" : ""}`.trim();
+  setText("syncMessage", inSync
+    ? `状态源一致 · ${eventsActive} 个活跃代理`
+    : `状态源存在差异 · events ${eventsActive} / manifest ${manifestActive}`);
 }
 
 async function load() {
-  setText("loadStatus", "loading");
-  const btn = $("refreshBtn"); if (btn) btn.disabled = true;
+  const button = $("refreshBtn");
+  const liveState = $("liveState");
+  button.disabled = true;
+  liveState.className = "live-state";
+  setText("loadStatus", "正在刷新");
+
   try {
-    const fetcher = (url) => fetch(`${url}?v=${Date.now()}`, { cache: "no-store" }).then(r => { if (!r.ok) throw new Error(`${r.status}`); return r.text(); });
-    const [mt, et] = await Promise.all([fetcher(SOURCES.manifest), fetcher(SOURCES.events)]);
-    const manifest = parseManifest(mt);
-    const parsed = parseEvents(et);
-    const rows = parsed.rows.map(r => ({ ...r, ageM: r.startedAt ? Math.floor((Date.now() - r.startedAt) / 60000) : null }));
-    const counts = { completed: 0, processing: 0, unprocessed: 0 };
-    manifest.forEach(r => { const s = parsed.statuses.get(r.contentPath) || r.status; if (s in counts) counts[s]++; });
+    const fetchText = async (url) => {
+      const response = await fetch(`${url}?v=${Date.now()}`, { cache: "no-store" });
+      if (!response.ok) throw new Error(`${url} ${response.status}`);
+      return response.text();
+    };
+    const [manifestText, eventsText] = await Promise.all([
+      fetchText(SOURCES.manifest),
+      fetchText(SOURCES.events),
+    ]);
+
+    const manifest = parseManifest(manifestText);
+    const events = parseEvents(eventsText);
+    const rows = buildActiveRows(manifest, events);
+    const loadedAt = new Date();
+
     state.rows = rows;
-    state.stats = { active: rows.length, free: Math.max(0, MAX - rows.length), progress: { ...counts, total: counts.completed + counts.processing + counts.unprocessed }, loadedAt: new Date().toLocaleString() };
-    try { render(); } catch (e) { setText("loadStatus", `render: ${e.message}`); }
-  } catch (e) {
-    setText("loadStatus", `failed: ${e.message}`);
+    state.stats = {
+      active: rows.length,
+      progress: countProgress(manifest, events),
+      loadedAt,
+    };
+
+    render();
+    renderDiagnostics(manifest, events, rows, loadedAt);
+    liveState.className = "live-state live-state--ok";
+    setText("loadStatus", loadedAt.toLocaleTimeString("zh-CN", { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" }));
+  } catch (error) {
+    liveState.className = "live-state live-state--error";
+    setText("loadStatus", `读取失败：${error.message}`);
+    $("syncNotice").className = "sync-notice sync-notice--error";
+    setText("syncMessage", `无法读取状态文件：${error.message}`);
   } finally {
-    const btn = $("refreshBtn"); if (btn) btn.disabled = false;
+    button.disabled = false;
   }
 }
 
-["refreshBtn","copyBtn","searchInput","sortMode"].forEach(id => {
-  const el = $(id); if (!el) return;
-  if (id === "refreshBtn") el.addEventListener("click", load);
-  if (id === "copyBtn") el.addEventListener("click", async () => {
-    if (!state.stats) return;
-    const t = [`${DOMAIN} active=${state.stats.active} free=${state.stats.free}`, `completed=${state.stats.progress.completed} processing=${state.stats.progress.processing} unprocessed=${state.stats.progress.unprocessed}`, ...state.rows.map(r => `${r.agentId}\t${r.contentPath}\tround=${r.round}\tage=${fmtAge(r.startedAt)}`)].join("\n");
-    try { await navigator.clipboard.writeText(t); setText("loadStatus", "copied"); } catch (_) {}
-  });
-  if (id === "searchInput") el.addEventListener("input", e => { state.query = e.target.value; render(); });
-  if (id === "sortMode") el.addEventListener("change", e => { state.sort = e.target.value; render(); });
+function scheduleAutoRefresh() {
+  clearInterval(state.timer);
+  if (!state.autoRefresh) return;
+  state.timer = setInterval(() => {
+    if (!document.hidden) load();
+  }, AUTO_REFRESH_MS);
+}
+
+$("refreshBtn").addEventListener("click", load);
+$("copyBtn").addEventListener("click", async () => {
+  if (!state.stats) return;
+  const progress = state.stats.progress;
+  const summary = [
+    `${DOMAIN} active=${state.stats.active} free=${Math.max(0, MAX_ACTIVE - state.stats.active)}`,
+    `completed=${progress.completed} processing=${progress.processing} unprocessed=${progress.unprocessed}`,
+    ...state.rows.map((row) => `${row.agentId}\t${row.contentPath}\tround=${row.round}\tage=${fmtAge(row.startedAt)}`),
+  ].join("\n");
+  try {
+    await navigator.clipboard.writeText(summary);
+    setText("loadStatus", "摘要已复制");
+  } catch (_) {
+    setText("loadStatus", "复制失败");
+  }
+});
+
+$("searchInput").addEventListener("input", (event) => { state.query = event.target.value; render(); });
+$("statusMode").addEventListener("change", (event) => { state.status = event.target.value; render(); });
+$("sortMode").addEventListener("change", (event) => { state.sort = event.target.value; render(); });
+$("autoRefresh").addEventListener("change", (event) => {
+  state.autoRefresh = event.target.checked;
+  scheduleAutoRefresh();
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && state.autoRefresh) load();
 });
 
 load();
+scheduleAutoRefresh();

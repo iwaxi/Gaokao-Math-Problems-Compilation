@@ -12,21 +12,24 @@
 \end{solution}
 
 \begin{problem}
-解方程组 \(\begin{cases}
-\frac{1}{2}\lg x+\frac{1}{2}\lg y-\lg\left( 4-\sqrt{x} \right)=0, & \text{（1）}\\
-\left( 25^{\sqrt{x}} \right)^{\sqrt{y}}-125\times 5^{\sqrt{y}}=0, & \text{（2）}
-\end{cases}\).
+解方程组
+\[
+\begin{cases}
+\frac{1}{2}\lg x+\frac{1}{2}\lg y-\lg\left( 4-\sqrt{x} \right)=0\quad\circled{1},\\
+\left( 25^{\sqrt{x}} \right)^{\sqrt{y}}-125\times 5^{\sqrt{y}}=0\quad\circled{2}
+\end{cases}
+\].
 \end{problem}
 
 \begin{solution}
-由（1）式得 \(\lg \frac{\sqrt{xy}}{4-\sqrt{x}}=\lg 1\)，即 \(\sqrt{x}\cdot \sqrt{y}=4-\sqrt{x}\). 所以 \(\sqrt{x}=\frac{4}{1+\sqrt{y}}\)（3）.
-又由（2）式得 \(5^{2\sqrt{x}\cdot \sqrt{y}}-5^{3+\sqrt{y}}=0\)，即 \(2\sqrt{x}\cdot \sqrt{y}=3+\sqrt{y}\)（4）.
-以（3）代入（4），得 \(\frac{8\sqrt{y}}{1+\sqrt{y}}=3+\sqrt{y}\).
+由 \circled{1} 式得 \(\lg \frac{\sqrt{xy}}{4-\sqrt{x}}=\lg 1\)，即 \(\sqrt{x}\cdot \sqrt{y}=4-\sqrt{x}\). 所以 \(\sqrt{x}=\frac{4}{1+\sqrt{y}}\)，记作 \circled{3}.
+又由 \circled{2} 式得 \(5^{2\sqrt{x}\cdot \sqrt{y}}-5^{3+\sqrt{y}}=0\)，即 \(2\sqrt{x}\cdot \sqrt{y}=3+\sqrt{y}\)，记作 \circled{4}.
+以 \circled{3} 代入 \circled{4}，得 \(\frac{8\sqrt{y}}{1+\sqrt{y}}=3+\sqrt{y}\).
 化简得 \(8\sqrt{y}=\left( 3+\sqrt{y} \right)\left( 1+\sqrt{y} \right)=3+4\sqrt{y}+y\)，即 \(y-4\sqrt{y}+3=0\).
 分解因式得 \(\left( \sqrt{y}-1 \right)\left( \sqrt{y}-3 \right)=0\).
 当 \(\sqrt{y}-1=0\) 时，\(\sqrt{y}=1\)，所以 \(y_{1}=1\).
 又 \(\sqrt{y}-3=0\) 时，\(\sqrt{y}=3\)，所以 \(y_{2}=9\).
-将 \(\sqrt{y}\) 之值代入（3）式，所以 \(\sqrt{x_{1}}=\frac{4}{1+\sqrt{y_{1}}}=\frac{4}{1+1}=2\)，所以 \(x_{1}=4\).
+将 \(\sqrt{y}\) 之值代入 \circled{3} 式，所以 \(\sqrt{x_{1}}=\frac{4}{1+\sqrt{y_{1}}}=\frac{4}{1+1}=2\)，所以 \(x_{1}=4\).
 又 \(\sqrt{x_{2}}=\frac{4}{1+\sqrt{y_{2}}}=\frac{4}{1+3}=1\)，所以 \(x_{2}=1\).
 将 \(x_{1}\)，\(x_{2}\)，\(y_{1}\)，\(y_{2}\) 之值代入原方程检验适合，故原方程组的解为 \(x_{1}=4\)，\(y_{1}=1\) 和 \(x_{2}=1\)，\(y_{2}=9\).
 \end{solution}
@@ -53,16 +56,13 @@
 \end{problem}
 
 \begin{solution}
-（1）由题意，\(f(1)=a+b+c=-1\)，\(f(2)=4a+2b+c=1\)，\(f(-2)=4a-2b+c=17\).
-第二式减第三式，得 \(4b=-16\)，所以 \(b=-4\).
-第二式减第一式，得 \(3a+b=2\)，所以
-\[
-a=\frac{2-b}{3}=\frac{2+4}{3}=2.
-\]
-将 \(a=2\)，\(b=-4\) 代入第一式得
-\[
-c=-1-a-b=-1-2+4=1.
-\]
+（1）由题意，
+\(\circled{1}\ f(1)=a+b+c=-1\)，\(\circled{2}\ f(2)=4a+2b+c=1\)，\(\circled{3}\ f(-2)=4a-2b+c=17\).
+\(\circled{2}-\circled{3}\)，得 \(4b=-16\)，所以 \(b=-4\).
+\(\circled{2}-\circled{1}\)，得 \(3a+b=2\)，所以
+\(a=\frac{2-b}{3}=\frac{2+4}{3}=2\).
+将 \(a=2\)，\(b=-4\) 代入 \circled{1} 式得
+\(c=-1-a-b=-1-2+4=1\).
 故函数式为 \(y=2x^{2}-4x+1\).
 
 （2）已知
@@ -88,15 +88,11 @@ y=2x^{2}-4x+1=2\left( x^{2}-2x \right)+1=2\left( x^{2}-2x+1 \right)+1-2=2\left( 
 
 \begin{solution}
 在河的这边地势较平坦处选取 \(C\)，\(D\) 两点，使从 \(C\)，\(D\) 两点都能看见 \(A\)，\(B\)，并且能量得 \(CD=\alpha\)（\(C\)，\(D\) 一般叫基线）.
-
 假设测得 \(\angle ACD=a\)，\(\angle BCD=\beta\)，\(\angle BDC=\gamma\)，\(\angle ADC=\theta\).
-
 \bitmapfigure[max width=0.40\linewidth,max totalheight=4.8cm]{img/1958/shanghai/q5_solution_fig1.png}
-
 在 \(\triangle ACD\) 中，由正弦定理得 \(\frac{AD}{\sin a}=\frac{\alpha}{\sin\left[ 180^{\circ}-(a+\theta) \right]}\)，所以 \(AD=\frac{\alpha\sin a}{\sin(a+\theta)}\).
 又在 \(\triangle BCD\) 中，由正弦定理得 \(\frac{BD}{\sin \beta}=\frac{\alpha}{\sin\left[ 180^{\circ}-(\beta+\gamma) \right]}\)，所以 \(BD=\frac{\alpha\sin \beta}{\sin(\beta+\gamma)}\).
 在 \(\triangle ADB\) 中，由余弦定理得 \(AB^{2}=AD^{2}+BD^{2}-2AD\cdot BD\cos \angle ADB\).
-
 \[
 \begin{aligned}
 AB^{2}
@@ -122,14 +118,11 @@ AB^{2}
 \angle OAC=\angle OEC=\angle OED=\angle OBD=90^{\circ}.
 \]
 所以 \(O\)，\(A\)，\(C\)，\(E\) 四点共圆（对角互补的四边形四顶点共圆）.
-
 \bitmapfigure[max width=0.34\linewidth,max totalheight=4.8cm]{img/1958/shanghai/q6_solution_fig1.png}
-
 所以 \(\angle AOE+\angle ACE=180^{\circ}\).
 又 \(L_{1}\parallel L_{2}\)（已知），所以 \(\angle BDE+\angle ACE=180^{\circ}\).
 故 \(\angle AOE=\angle BDE\).
 又 \(\angle AOC=\angle COE\)，\(\angle BDO=\angle ODE\)（圆外一点与圆心的连线平分过这点两切线的夹角和过切点两半径的夹角）.
-
 因此 \(\angle AOC=\angle BDO\)（等量的一半相等），则直角三角形 \(AOC\sim\) 直角三角形 \(BDO\)，故 \(\frac{AC}{OB}=\frac{OA}{BD}\).
 因此 \(AC\cdot BD=OA\cdot OB=\text{半径}^{2}\). 即无论 \(L_{3}\) 在何种位置，因两平行线间的距离一定，所以 \(\text{半径}^{2}\) 为常量，所以 \(AC\cdot BD=\text{常量}\).
 
@@ -149,15 +142,10 @@ AB^{2}
 
 \begin{solution}
 已知平面 \(S\) 内的 \(\triangle ABC\) 中，\(\angle ACB=90^{\circ}\)，\(BC=18\text{分米}\)，平面 \(S\) 外一点 \(P\) 到平面 \(S\) 的距离 \(PD=40\text{分米}\)，\(PE\perp AC\)，且 \(PA=PB=PC\)，求 \(PE\).
-
 \bitmapfigure[max width=0.42\linewidth,max totalheight=4.8cm]{img/1958/shanghai/q7_solution_fig1.png}
-
 因为 \(PD\perp\) 平面 \(S\)，且 \(PA=PB=PC\)，故 \(PA\)，\(PB\)，\(PC\) 在平面 \(S\) 之内的射影长度相等（即 \(AD=BD=CD\)）.
-
 因为直角三角形斜边上的中线等于斜边长度之半，即 \(AB\) 的中点与 \(A\)，\(B\)，\(C\) 三点等距离，故垂足 \(D\) 必在斜边 \(AB\) 的中点上.
-
 因为 \(PA=PC\)，\(PE\perp AC\)（已知），所以 \(AE=EC\)（等腰三角形底边上的高又是底边上的中线）.
-
 连接 \(DE\)，则 \(DE=\frac{1}{2}BC=9\text{分米}\).
 （三角形中位线定理）
 又因为 \(PD\perp\) 平面 \(S\)（已知），所以 \(PD\perp ED\).

@@ -1,0 +1,7 @@
+{
+  "latex-workshop.latex.autoBuild.run": "never",
+  "latex-workshop.latex.recipe.default": "XeLaTeX x2 fast -> PDF",
+  "latex-workshop.latex.search.rootFiles.include": [
+    "Compilation-answer.tex"
+  ]
+}

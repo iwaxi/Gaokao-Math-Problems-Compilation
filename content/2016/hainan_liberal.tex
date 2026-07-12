@@ -78,7 +78,10 @@ A
 \end{answer}
 
 \begin{solution}
-设正方体棱长为 \( a \)，则 \( a^3=8 \)，解得 \( a=2 \). 设球的半径为 \( R \)，则球的直径等于正方体的体对角线，所以 \( 2R=\sqrt{3}a=2\sqrt{3} \)，故 \( R=\sqrt{3} \). 因此球的表面积 \( S=4\pi R^2=4\pi\cdot 3=12\pi \).
+设正方体棱长为 \( a \)，则 \( a^3=8 \)，解得 \( a=2 \). 设球的半径为 \( R \)，则球的直径等于正方体的体对角线，所以 \( 2R=\sqrt{3}a=2\sqrt{3} \)，故 \( R=\sqrt{3} \). 因此球的表面积
+\[
+S=4\pi R^2=4\pi\cdot 3=12\pi,
+\]
 故选 \( A \).
 \end{solution}
 
@@ -218,7 +221,10 @@ B
 \end{answer}
 
 \begin{solution}
-因为 \( \cos\!\left( \dfrac{\pi}{2}-x \right)=\sin x \)，所以 \( f(x)=\cos 2x+6\sin x=1-2\sin^2x+6\sin x=-2\left( \sin x-\dfrac{3}{2} \right)^2+\dfrac{11}{2} \).
+因为 \( \cos\!\left( \dfrac{\pi}{2}-x \right)=\sin x \)，所以
+\[
+f(x)=\cos 2x+6\sin x=1-2\sin^2x+6\sin x=-2\left( \sin x-\dfrac{3}{2} \right)^2+\dfrac{11}{2},
+\]
 又 \( \sin x\in[-1,1] \)，当 \( \sin x=1 \) 时，\( f(x) \) 取得最大值 \( 5 \). 故选 \( B \).
 \end{solution}
 
@@ -279,7 +285,14 @@ B
 \end{answer}
 
 \begin{solution}
-由 \( \cos C=\dfrac{5}{13} \)，\( 0<C<\pi \)，得 \( \sin C=\dfrac{12}{13} \). 由 \( \cos A=\dfrac{4}{5} \)，\( 0<A<\pi \)，得 \( \sin A=\dfrac{3}{5} \). 所以 \( \sin B=\sin\!\left[ \pi-\left( A+C \right) \right]=\sin\!\left( A+C \right)=\sin A\cos C+\sin C\cos A=\dfrac{63}{65} \). 根据正弦定理得 \( b=\dfrac{a\sin B}{\sin A}=\dfrac{\frac{63}{65}}{\frac{3}{5}}=\dfrac{21}{13} \).]
+由 \( \cos C=\dfrac{5}{13} \)，\( 0<C<\pi \)，得 \( \sin C=\dfrac{12}{13} \). 由 \( \cos A=\dfrac{4}{5} \)，\( 0<A<\pi \)，得 \( \sin A=\dfrac{3}{5} \). 所以
+\[
+\sin B=\sin\!\left[ \pi-\left( A+C \right) \right]=\sin\!\left( A+C \right)=\sin A\cos C+\sin C\cos A=\dfrac{63}{65}.
+\]
+根据正弦定理得
+\[
+b=\dfrac{a\sin B}{\sin A}=\dfrac{\frac{63}{65}}{\frac{3}{5}}=\dfrac{21}{13}.
+\]
 \end{solution}
 
 \begin{problem}
@@ -317,7 +330,6 @@ B
 当 \( n=6,7,8 \) 时，\( 3\le\dfrac{2n+3}{5}<4 \)，\( b_n=3 \)；
 
 当 \( n=9,10 \) 时，\( 4\le\dfrac{2n+3}{5}<5 \)，\( b_n=4 \).
-
 所以数列 \( \{b_n\} \) 的前 \( 10 \) 项和为 \( 1\times 3+2\times 2+3\times 3+4\times 2=24 \).]
 \end{solution}
 
@@ -445,9 +457,16 @@ B
 \begin{solution}
 （1）设直线 \( AM \) 的方程为 \( y=k\left( x+2 \right) \)（\( k>0 \)）. 将其代入椭圆方程 \( \frac{x^2}{4}+\frac{y^2}{3}=1 \) 得 \( \left( 3+4k^2 \right)x^2+16k^2x+16k^2-12=0 \). 因为点 \( A(-2,0) \) 在椭圆上，所以 \( x=-2 \) 是上式的一个根. 设另一交点 \( M \) 的横坐标为 \( x_1 \)，由根与系数的关系得 \( x_1\cdot(-2)=\frac{16k^2-12}{3+4k^2} \)，从而 \( x_1=\frac{2\left( 3-4k^2 \right)}{3+4k^2} \). 于是 \( |AM|=\sqrt{1+k^2}\,|x_1+2|=\frac{12\sqrt{1+k^2}}{3+4k^2} \).
 
-由 \( MA\perp NA \) 知直线 \( AN \) 的方程为 \( y=-\dfrac{1}{k}\left( x+2 \right) \). 将它代入椭圆方程，得 \( \frac{x^2}{4}+\frac{\left( x+2 \right)^2}{3k^2}=1 \)，即 \( \left( 3k^2+4 \right)x^2+16x+16-12k^2=0 \). 因为点 \( A(-2,0) \) 在椭圆上，所以 \( x=-2 \) 是上式的一个根. 设另一交点 \( N \) 的横坐标为 \( x_2 \)，则由根与系数的关系得 \( x_2\cdot(-2)=\frac{16-12k^2}{3k^2+4} \)，从而 \( x_2=\frac{2\left( 3k^2-4 \right)}{3k^2+4} \). 于是 \( |AN|=\sqrt{1+\frac{1}{k^2}}\,|x_2+2|=\frac{\sqrt{1+k^2}}{k}\cdot \frac{12k^2}{3k^2+4}=\frac{12k\sqrt{1+k^2}}{4+3k^2} \). 由 \( AM=AN \) 且 \( k>0 \)，得 \( \frac{1}{3+4k^2}=\frac{k}{4+3k^2} \)，即 \( \left( k-1 \right)\left( 4k^2-k+4 \right)=0 \). 因为方程 \( 4k^2-k+4=0 \) 无实根，所以 \( k=1 \).
+由 \( MA\perp NA \) 知直线 \( AN \) 的方程为 \( y=-\dfrac{1}{k}\left( x+2 \right) \). 将它代入椭圆方程，得 \( \frac{x^2}{4}+\frac{\left( x+2 \right)^2}{3k^2}=1 \)，即 \( \left( 3k^2+4 \right)x^2+16x+16-12k^2=0 \). 因为点 \( A(-2,0) \) 在椭圆上，所以 \( x=-2 \) 是上式的一个根. 设另一交点 \( N \) 的横坐标为 \( x_2 \)，则由根与系数的关系得 \( x_2\cdot(-2)=\frac{16-12k^2}{3k^2+4} \)，从而 \( x_2=\frac{2\left( 3k^2-4 \right)}{3k^2+4} \). 于是
+\[
+|AN|=\sqrt{1+\frac{1}{k^2}}\,|x_2+2|=\frac{\sqrt{1+k^2}}{k}\cdot \frac{12k^2}{3k^2+4}=\frac{12k\sqrt{1+k^2}}{4+3k^2}.
+\]
+由 \( AM=AN \) 且 \( k>0 \)，得 \( \frac{1}{3+4k^2}=\frac{k}{4+3k^2} \)，即 \( \left( k-1 \right)\left( 4k^2-k+4 \right)=0 \). 因为方程 \( 4k^2-k+4=0 \) 无实根，所以 \( k=1 \).
 
-此时 \( |AM|=\frac{12\sqrt{2}}{7} \). 又 \( AM\perp AN \) 且 \( AM=AN \)，所以 \( S_{\triangle AMN}=\frac{1}{2}|AM|\cdot|AN|=\frac{1}{2}|AM|^2=\frac{1}{2}\left( \frac{12\sqrt{2}}{7} \right)^2=\frac{144}{49} \).
+此时 \( |AM|=\frac{12\sqrt{2}}{7} \). 又 \( AM\perp AN \) 且 \( AM=AN \)，所以
+\[
+S_{\triangle AMN}=\frac{1}{2}|AM|\cdot|AN|=\frac{1}{2}|AM|^2=\frac{1}{2}\left( \frac{12\sqrt{2}}{7} \right)^2=\frac{144}{49}.
+\]
 
 （2）将直线 \( AM \) 的方程 \( y=k\left( x+2 \right) \)（\( k>0 \)）代入 \( \frac{x^2}{4}+\frac{y^2}{3}=1 \) 得 \( \left( 3+4k^2 \right)x^2+16k^2x+16k^2-12=0 \). 由 \( x_1\cdot(-2)=\dfrac{16k^2-12}{3+4k^2} \) 得 \( x_1=\frac{2\left( 3-4k^2 \right)}{3+4k^2} \)，故 \( |AM|=\sqrt{1+k^2}\,|x_1+2|=\frac{12\sqrt{1+k^2}}{3+4k^2} \).
 
@@ -477,7 +496,10 @@ B
 
 由 \( G \) 为直角三角形 \( DFC \) 斜边 \( CD \) 的中点，知 \( GF=GC \)，故 \( \triangle BCG\sim\triangle BFG \).
 
-因此四边形 \( BCGF \) 的面积 \( S \) 是 \( \triangle GCB \) 面积的 \( 2 \) 倍，即 \( S=2S_{\triangle GCB}=2\times \frac{1}{2}\times \frac{1}{2}\times 1=\frac{1}{2} \).
+因此四边形 \( BCGF \) 的面积 \( S \) 是 \( \triangle GCB \) 面积的 \( 2 \) 倍，即
+\[
+S=2S_{\triangle GCB}=2\times \frac{1}{2}\times \frac{1}{2}\times 1=\frac{1}{2}.
+\]
 \end{solution}
 
 \begin{problem}
@@ -497,7 +519,11 @@ B
 
 由 \( A,B \) 所对应的极径分别为 \( \rho_1,\rho_2 \)，将 \( l \) 的极坐标方程代入圆 \( C \) 的极坐标方程得 \( \rho^2+12\rho\cos\alpha+11=0 \). 于是 \( \rho_1+\rho_2=-12\cos\alpha \)，\( \rho_1\rho_2=11 \).
 
-所以 \( |AB|=|\rho_1-\rho_2|=\sqrt{\left( \rho_1+\rho_2 \right)^2-4\rho_1\rho_2}=\sqrt{144\cos^2\alpha-44} \). 由 \( |AB|=\sqrt{10} \) 得 \( \cos^2\alpha=\dfrac{3}{8} \)，从而 \( \tan\alpha=\pm\frac{\sqrt{15}}{3} \).
+所以
+\[
+|AB|=|\rho_1-\rho_2|=\sqrt{\left( \rho_1+\rho_2 \right)^2-4\rho_1\rho_2}=\sqrt{144\cos^2\alpha-44}.
+\]
+由 \( |AB|=\sqrt{10} \) 得 \( \cos^2\alpha=\dfrac{3}{8} \)，从而 \( \tan\alpha=\pm\frac{\sqrt{15}}{3} \).
 所以 \( l \) 的斜率为 \( \pm\dfrac{\sqrt{15}}{3} \).
 \end{solution}
 

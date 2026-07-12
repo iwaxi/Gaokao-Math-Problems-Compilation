@@ -251,6 +251,31 @@ func sourcePDFScore(contentPath string, title string, year int, pdf string) int 
 	if slug == "national" && pdfBase == strconv.Itoa(year) {
 		score += 80
 	}
+	if strings.Contains(slug, "sannan") {
+		if strings.Contains(pdfBase, "三南") {
+			score += 180
+		} else {
+			return 0
+		}
+	}
+	if strings.Contains(slug, "new_gaokao_paper_1") {
+		if strings.Contains(pdfBase, "新1") || strings.Contains(pdfBase, "新I") || strings.Contains(pdfBase, "新Ⅰ") {
+			score += 220
+		} else {
+			return 0
+		}
+	}
+	if strings.Contains(slug, "new_gaokao_paper_2") {
+		if strings.Contains(pdfBase, "新2") || strings.Contains(pdfBase, "新II") || strings.Contains(pdfBase, "新Ⅱ") {
+			score += 220
+		} else {
+			return 0
+		}
+	}
+	// The 2024 repository names the final National A papers simply "全国文/理".
+	if year == 2024 && strings.Contains(slug, "national_paper_a") && strings.Contains(pdfBase, "全国") {
+		score += 200
+	}
 	for _, token := range paperMatchTokens(title, slug) {
 		if token != "" && strings.Contains(pdfBase, normalizePaperName(token)) {
 			score += 20
