@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>裁图队列控制台</title>
+    <link rel="stylesheet" href="./app.css?v=20260712-operations-console">
+  </head>
+  <body>
+    <main class="dashboard-shell">
+      <header class="topbar">
+        <div class="brand-block">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <div>
+            <p class="eyebrow">CROP OPERATIONS</p>
+            <h1>裁图队列控制台</h1>
+          </div>
+        </div>
+
+        <div class="topbar__right">
+          <div class="live-state" id="liveState">
+            <span class="live-state__dot" aria-hidden="true"></span>
+            <span id="loadStatus">正在读取</span>
+          </div>
+          <label class="auto-refresh" title="每 10 秒自动刷新">
+            <input id="autoRefresh" type="checkbox" checked>
+            <span>自动刷新</span>
+          </label>
+          <div class="topbar__actions">
+            <button id="refreshBtn" class="button button--primary" type="button">刷新</button>
+            <button id="copyBtn" class="button" type="button">复制摘要</button>
+          </div>
+        </div>
+      </header>
+
+      <section class="overview-panel" aria-label="队列概览">
+        <div class="capacity-block">
+          <p class="section-label">并发容量</p>
+          <div class="capacity-value">
+            <strong id="activeCount">-</strong>
+            <span>/ 32</span>
+          </div>
+          <div class="capacity-meta">
+            <span><b id="freeSlots">-</b> 空闲</span>
+            <span><b id="capacityPercent">-</b> 占用</span>
+          </div>
+        </div>
+
+        <div class="progress-block">
+          <div class="progress-head">
+            <div>
+              <p class="section-label">最终通过率</p>
+              <strong id="progressPercent">-</strong>
+            </div>
+            <span id="progressTotal">-</span>
+          </div>
+          <div class="progress-bar" role="img" aria-label="全库处理进度">
+            <span id="processedBar" class="progress-bar__segment progress-bar__segment--completed"></span>
+            <span id="processingBar" class="progress-bar__segment progress-bar__segment--processing"></span>
+            <span id="pendingBar" class="progress-bar__segment progress-bar__segment--pending"></span>
+          </div>
+          <div class="progress-legend" aria-label="进度明细">
+            <div title="completed：全新代理复审确认无需修改，已进入终态"><i class="legend-dot legend-dot--completed"></i><span>复审通过</span><strong id="processedCount">-</strong></div>
+            <div title="processing：代理正在处理，或修改后正在等待下一轮全新复审"><i class="legend-dot legend-dot--processing"></i><span>处理循环中</span><strong id="processingCount">-</strong></div>
+            <div title="unprocessed：尚未首次派发"><i class="legend-dot legend-dot--pending"></i><span>尚未派发</span><strong id="pendingCount">-</strong></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="syncNotice" class="sync-notice" aria-live="polite">
+        <span class="sync-notice__mark" aria-hidden="true"></span>
+        <span id="syncMessage">正在核对 manifest 与 events</span>
+      </section>
+
+      <section class="toolbar" aria-label="活跃代理筛选">
+        <label class="field field--search">
+          <span>搜索</span>
+          <input id="searchInput" type="search" autocomplete="off" placeholder="代理、试卷路径或年份">
+        </label>
+        <label class="field">
+          <span>状态</span>
+          <select id="statusMode">
+            <option value="all">全部活跃</option>
+            <option value="normal">正常</option>
+            <option value="overdue">超时</option>
+            <option value="unknown">未知年龄</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>排序</span>
+          <select id="sortMode">
+            <option value="age">年龄降序</option>
+            <option value="path">试卷路径</option>
+            <option value="round">轮次降序</option>
+            <option value="id">代理名称</option>
+          </select>
+        </label>
+      </section>
+
+      <section class="agent-panel" aria-labelledby="agentPanelTitle">
+        <div class="panel-head">
+          <div>
+            <p class="section-label">ACTIVE AGENTS</p>
+            <h2 id="agentPanelTitle">活跃代理</h2>
+          </div>
+          <span id="visibleCount">-</span>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>代理</th>
+                <th>试卷</th>
+                <th>轮次</th>
+                <th>年龄</th>
+                <th>状态</th>
+              </tr>
+            </thead>
+            <tbody id="agentRows">
+              <tr><td colspan="5" class="empty-cell">正在读取</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <details class="diagnostics">
+        <summary>
+          <span>数据诊断</span>
+          <span id="diagnosticSummary">-</span>
+        </summary>
+        <div class="diagnostic-grid">
+          <dl>
+            <div><dt>events active</dt><dd id="eventsActiveCount">-</dd></div>
+            <div><dt>manifest active</dt><dd id="knownActiveCount">-</dd></div>
+            <div><dt>event rows</dt><dd id="eventRowCount">-</dd></div>
+            <div><dt>content papers</dt><dd id="catalogCount">-</dd></div>
+            <div><dt>loaded</dt><dd id="loadedAt">-</dd></div>
+          </dl>
+          <pre id="diffSummary">-</pre>
+        </div>
+      </details>
+    </main>
+
+    <script src="./app.js?v=20260712-operations-console"></script>
+  </body>
+</html>
