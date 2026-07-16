@@ -1,4 +1,4 @@
-const DOMAIN = document.title.includes("裁图") ? "crop" : "typeset";
+const DOMAIN = typeof document !== "undefined" && document.title.includes("裁图") ? "crop" : "typeset";
 const SOURCES = { manifest: "../manifest.tsv", events: "../events.tsv" };
 const MAX_ACTIVE = 32;
 const OVERDUE_MINUTES = 30;
@@ -15,6 +15,7 @@ const state = {
 };
 
 const $ = (id) => document.getElementById(id);
+const hasActiveAgent = (agentId) => Boolean(agentId && agentId !== "-");
 const setText = (id, value) => { const el = $(id); if (el) el.textContent = value; };
 const setHTML = (id, value) => { const el = $(id); if (el) el.innerHTML = value; };
 const escapeHTML = (value) => String(value ?? "").replace(/[&<>"']/g, (ch) => ({
@@ -37,48 +38,128 @@ function parseManifest(text) {
 }
 
 function parseEvents(text) {
-  const activeById = new Map();
-  const rounds = new Map();
-  const latestStatus = new Map();
+  const rows = [];
   let eventRows = 0;
 
   text.split(/\r?\n/).forEach((line) => {
     const fields = line.split("\t");
-    if (!fields[0] || fields[0] === "timestamp" || fields.length < 4) return;
+    if (!fields[0] || fields[0] === "timestamp" || fields.length < 5) return;
     eventRows++;
-    const [timestamp, event, contentPath, agentId] = fields;
-
-    if (event === "activate" && agentId) {
-      const round = (rounds.get(contentPath) || 0) + 1;
-      rounds.set(contentPath, round);
-      activeById.set(agentId, {
-        agentId,
-        contentPath,
-        round,
-        startedAt: parseTimestamp(timestamp),
-      });
-      latestStatus.set(contentPath, "processing");
-      return;
-    }
-
-    if (event === "complete" && agentId) {
-      activeById.delete(agentId);
-      latestStatus.set(contentPath, "processing");
-      return;
-    }
-
-    if (event === "pass" && contentPath) {
-      for (const [id, row] of activeById) {
-        if (row.contentPath === contentPath) activeById.delete(id);
-      }
-      latestStatus.set(contentPath, "completed");
-      return;
-    }
-
-    if (event === "block" && contentPath) latestStatus.set(contentPath, "processing");
+    rows.push({
+      timestamp: fields[0],
+      event: fields[1],
+      contentPath: fields[2],
+      agentId: fields[3],
+      reason: fields[4] || "",
+    });
   });
 
-  return { activeById, rounds, latestStatus, eventRows };
+  return { rows, eventRows };
+}
+
+function replayQueue(manifest, eventLog) {
+  const rows = manifest.map((row) => ({ ...row }));
+  const events = Array.isArray(eventLog) ? eventLog : eventLog?.rows || [];
+  const retired = new Set();
+  const rounds = new Map();
+  const activations = new Map();
+  const keyFor = (contentPath, agentId) => `${contentPath}\u0000${agentId}`;
+  const rebuildIndex = () => new Map(rows.map((row, index) => [row.contentPath, index]));
+  let byPath = rebuildIndex();
+
+  const dropActivations = (contentPath) => {
+    for (const key of activations.keys()) {
+      if (key.startsWith(`${contentPath}\u0000`)) activations.delete(key);
+    }
+  };
+
+  for (const event of events) {
+    const { contentPath, agentId, event: type } = event;
+    const reason = String(event.reason ?? "");
+
+    if (type === "restore") {
+      if (!reason.trim()) continue;
+      const restored = {
+        contentPath,
+        sourcePdf: reason,
+        status: "unprocessed",
+        agentId: "",
+      };
+      const index = byPath.get(contentPath);
+      if (index == null) rows.push(restored);
+      else rows[index] = restored;
+      byPath = rebuildIndex();
+      retired.delete(contentPath);
+      dropActivations(contentPath);
+      continue;
+    }
+
+    if (retired.has(contentPath)) continue;
+    const index = byPath.get(contentPath);
+    if (index == null) continue;
+    const row = rows[index];
+
+    switch (type) {
+      case "retire":
+        rows.splice(index, 1);
+        byPath = rebuildIndex();
+        retired.add(contentPath);
+        dropActivations(contentPath);
+        break;
+      case "reassign":
+        row.sourcePdf = reason;
+        break;
+      case "activate":
+        if (row.status !== "completed") {
+          row.status = "processing";
+          row.agentId = agentId;
+          const round = (rounds.get(contentPath) || 0) + 1;
+          rounds.set(contentPath, round);
+          activations.set(keyFor(contentPath, agentId), {
+            round,
+            startedAt: parseTimestamp(event.timestamp),
+          });
+        }
+        break;
+      case "complete":
+        if (row.agentId === agentId || !agentId) row.agentId = "";
+        break;
+      case "pass":
+        if (row.agentId === agentId) {
+          row.status = "completed";
+          row.agentId = "";
+        }
+        break;
+      case "block":
+        row.agentId = "";
+        break;
+      case "risk":
+        break;
+      default:
+        break;
+    }
+  }
+
+  const activeById = new Map();
+  for (const row of rows) {
+    if (!hasActiveAgent(row.agentId)) continue;
+    const activation = activations.get(keyFor(row.contentPath, row.agentId));
+    activeById.set(row.agentId, {
+      agentId: row.agentId,
+      contentPath: row.contentPath,
+      round: activation?.round || rounds.get(row.contentPath) || 1,
+      startedAt: activation?.startedAt || null,
+    });
+  }
+  const latestStatus = new Map(rows.map((row) => [row.contentPath, row.status]));
+  return {
+    activeById,
+    activations,
+    rounds,
+    latestStatus,
+    eventRows: eventLog?.eventRows || events.length,
+    manifest: rows,
+  };
 }
 
 function parseTimestamp(value) {
@@ -111,21 +192,17 @@ function rowStatus(row) {
 }
 
 function buildActiveRows(manifest, events) {
-  const manifestById = new Map(manifest.filter((row) => row.agentId).map((row) => [row.agentId, row]));
-  const ids = new Set([...events.activeById.keys(), ...manifestById.keys()]);
-
-  return [...ids].map((agentId) => {
-    const eventRow = events.activeById.get(agentId);
-    const manifestRow = manifestById.get(agentId);
-    const contentPath = eventRow?.contentPath || manifestRow?.contentPath || "-";
-    const startedAt = eventRow?.startedAt || null;
+  return manifest.filter((manifestRow) => hasActiveAgent(manifestRow.agentId)).map((manifestRow) => {
+    const activation = events.activations?.get(`${manifestRow.contentPath}\u0000${manifestRow.agentId}`);
+    const eventRow = events.activeById?.get(manifestRow.agentId);
+    const startedAt = activation?.startedAt || eventRow?.startedAt || null;
     return {
-      agentId,
-      contentPath,
-      round: eventRow?.round || events.rounds.get(contentPath) || 1,
+      agentId: manifestRow.agentId,
+      contentPath: manifestRow.contentPath,
+      round: activation?.round || eventRow?.round || events.rounds.get(manifestRow.contentPath) || 1,
       startedAt,
       ageM: startedAt ? Math.max(0, Math.floor((Date.now() - startedAt.getTime()) / 60_000)) : null,
-      source: eventRow && manifestRow ? "both" : eventRow ? "events" : "manifest",
+      source: eventRow ? "both" : "manifest",
     };
   });
 }
@@ -133,7 +210,7 @@ function buildActiveRows(manifest, events) {
 function countProgress(manifest, events) {
   const counts = { completed: 0, processing: 0, unprocessed: 0 };
   manifest.forEach((row) => {
-    const status = events.latestStatus.get(row.contentPath) || row.status;
+    const status = row.status;
     if (status in counts) counts[status]++;
   });
   return { ...counts, total: counts.completed + counts.processing + counts.unprocessed };
@@ -200,7 +277,7 @@ function renderRow(row) {
 }
 
 function renderDiagnostics(manifest, events, rows, loadedAt) {
-  const manifestActive = manifest.filter((row) => row.agentId).length;
+  const manifestActive = manifest.filter((row) => hasActiveAgent(row.agentId)).length;
   const eventsActive = events.activeById.size;
   const eventOnly = rows.filter((row) => row.source === "events");
   const manifestOnly = rows.filter((row) => row.source === "manifest");
@@ -244,19 +321,20 @@ async function load() {
     ]);
 
     const manifest = parseManifest(manifestText);
-    const events = parseEvents(eventsText);
-    const rows = buildActiveRows(manifest, events);
+    const events = replayQueue(manifest, parseEvents(eventsText));
+    const finalManifest = events.manifest;
+    const rows = buildActiveRows(finalManifest, events);
     const loadedAt = new Date();
 
     state.rows = rows;
     state.stats = {
-      active: rows.length,
-      progress: countProgress(manifest, events),
+      active: finalManifest.filter((row) => hasActiveAgent(row.agentId)).length,
+      progress: countProgress(finalManifest, events),
       loadedAt,
     };
 
     render();
-    renderDiagnostics(manifest, events, rows, loadedAt);
+    renderDiagnostics(finalManifest, events, rows, loadedAt);
     liveState.className = "live-state live-state--ok";
     setText("loadStatus", loadedAt.toLocaleTimeString("zh-CN", { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" }));
   } catch (error) {
@@ -277,6 +355,17 @@ function scheduleAutoRefresh() {
   }, AUTO_REFRESH_MS);
 }
 
+if (typeof module !== "undefined") {
+  module.exports = {
+    parseManifest,
+    parseEvents,
+    replayQueue,
+    buildActiveRows,
+    countProgress,
+  };
+}
+
+if (typeof document !== "undefined") {
 $("refreshBtn").addEventListener("click", load);
 $("copyBtn").addEventListener("click", async () => {
   if (!state.stats) return;
@@ -308,3 +397,4 @@ document.addEventListener("visibilitychange", () => {
 
 load();
 scheduleAutoRefresh();
+}

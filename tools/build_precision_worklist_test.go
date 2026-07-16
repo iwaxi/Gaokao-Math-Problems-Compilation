@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -187,6 +188,237 @@ func TestBestSourcePDFMapsOldAndNewCurriculumExactly(t *testing.T) {
 	}
 	if got := bestSourcePDF("content/2002/national_new_curriculum_science.tex", "2002年全国新课程理（理）", 2002, pdfs); got != pdfs[1] {
 		t.Fatalf("new curriculum science source = %q, want %q", got, pdfs[1])
+	}
+}
+
+func TestBestSourcePDFMapsSyllabusAndNonNationalNewCurriculumFamiliesExactly(t *testing.T) {
+	pdfs := []string{
+		"source/普通高考/2007/2007上海文.pdf",
+		"source/普通高考/2007/2007上海理.pdf",
+		"source/普通高考/2007/2007大纲文.pdf",
+		"source/普通高考/2007/2007大纲理.pdf",
+		"source/普通高考/2007/2007大纲1文.pdf",
+		"source/普通高考/2007/2007大纲1理.pdf",
+		"source/普通高考/2007/2007大纲2文.pdf",
+		"source/普通高考/2007/2007大纲2理.pdf",
+		"source/普通高考/2007/2007新课标文.pdf",
+		"source/普通高考/2007/2007新课标理.pdf",
+		"source/普通高考/2007/2007新课标1文.pdf",
+		"source/普通高考/2007/2007新课标1理.pdf",
+		"source/普通高考/2007/2007新课标2文.pdf",
+		"source/普通高考/2007/2007新课标2理.pdf",
+	}
+	tests := []struct {
+		name  string
+		path  string
+		title string
+		want  string
+	}{
+		{"syllabus I liberal", "content/2007/syllabus_paper_1_liberal.tex", "2007年大纲I卷（文）", pdfs[4]},
+		{"syllabus I science", "content/2007/syllabus_paper_1_science.tex", "2007年大纲I卷（理）", pdfs[5]},
+		{"syllabus II liberal", "content/2007/syllabus_paper_2_liberal.tex", "2007年大纲II卷（文）", pdfs[6]},
+		{"syllabus II science", "content/2007/syllabus_paper_2_science.tex", "2007年大纲II卷（理）", pdfs[7]},
+		{"syllabus unnumbered liberal", "content/2007/syllabus_liberal.tex", "2007年大纲卷（文）", pdfs[2]},
+		{"syllabus unnumbered science", "content/2007/syllabus_science.tex", "2007年大纲卷（理）", pdfs[3]},
+		{"new curriculum I liberal", "content/2007/new_curriculum_paper_1_liberal.tex", "2007年新课标I卷（文）", pdfs[10]},
+		{"new curriculum I science", "content/2007/new_curriculum_paper_1_science.tex", "2007年新课标I卷（理）", pdfs[11]},
+		{"new curriculum II liberal", "content/2007/new_curriculum_paper_2_liberal.tex", "2007年新课标II卷（文）", pdfs[12]},
+		{"new curriculum II science", "content/2007/new_curriculum_paper_2_science.tex", "2007年新课标II卷（理）", pdfs[13]},
+		{"new curriculum unnumbered liberal", "content/2007/new_curriculum_liberal.tex", "2007年新课标卷（文）", pdfs[8]},
+		{"new curriculum unnumbered science", "content/2007/new_curriculum_science.tex", "2007年新课标卷（理）", pdfs[9]},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := bestSourcePDF(tt.path, tt.title, 2007, pdfs); got != tt.want {
+				t.Fatalf("bestSourcePDF(%q) = %q, want %q", tt.path, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestBestSourcePDFMapsRenamedFamiliesToLegacySourceAliases(t *testing.T) {
+	pdfs := []string{
+		"source/普通高考/2009/2009旧课程文.pdf",
+		"source/普通高考/2009/2009旧课程理.pdf",
+		"source/普通高考/2009/2009新课程文.pdf",
+		"source/普通高考/2009/2009新课程理.pdf",
+		"source/普通高考/2009/2009上海文.pdf",
+		"source/普通高考/2009/2009全国文.pdf",
+		"source/普通高考/2009/2009全国理.pdf",
+	}
+	tests := []struct {
+		name  string
+		path  string
+		title string
+		want  string
+	}{
+		{"syllabus liberal legacy alias", "content/2009/syllabus_liberal.tex", "2009年大纲卷（文）", pdfs[0]},
+		{"syllabus science legacy alias", "content/2009/syllabus_science.tex", "2009年大纲卷（理）", pdfs[1]},
+		{"new curriculum liberal legacy alias", "content/2009/new_curriculum_liberal.tex", "2009年新课标卷（文）", pdfs[2]},
+		{"new curriculum science legacy alias", "content/2009/new_curriculum_science.tex", "2009年新课标卷（理）", pdfs[3]},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := bestSourcePDF(tt.path, tt.title, 2009, pdfs); got != tt.want {
+				t.Fatalf("bestSourcePDF(%q) = %q, want %q", tt.path, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestOrderKeyForPaperUsesUnifiedFamilyOrder(t *testing.T) {
+	tests := []struct {
+		name   string
+		papers []struct {
+			path  string
+			title string
+		}
+		want []string
+	}{
+		{
+			name: "new curriculum then syllabus then local",
+			papers: []struct {
+				path  string
+				title string
+			}{
+				{"content/2009/shanghai.tex", "2009年上海卷"},
+				{"content/2009/syllabus_liberal.tex", "2009年大纲卷（文）"},
+				{"content/2009/new_curriculum_liberal.tex", "2009年新课标卷（文）"},
+			},
+			want: []string{"new_curriculum_liberal.tex", "syllabus_liberal.tex", "shanghai.tex"},
+		},
+		{
+			name: "national then local",
+			papers: []struct {
+				path  string
+				title string
+			}{
+				{"content/2020/shanghai.tex", "2020年上海卷"},
+				{"content/2020/national.tex", "2020年全国卷"},
+			},
+			want: []string{"national.tex", "shanghai.tex"},
+		},
+		{
+			name: "new gaokao then national then local",
+			papers: []struct {
+				path  string
+				title string
+			}{
+				{"content/2020/shanghai.tex", "2020年上海卷"},
+				{"content/2020/national_paper_1.tex", "2020年全国I卷"},
+				{"content/2020/new_gaokao_paper_1.tex", "2020年新高考I卷"},
+			},
+			want: []string{"new_gaokao_paper_1.tex", "national_paper_1.tex", "shanghai.tex"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			papers := append([]struct {
+				path  string
+				title string
+			}{}, tt.papers...)
+			sort.Slice(papers, func(i, j int) bool {
+				return orderKeyForPaper(papers[i].path, papers[i].title) < orderKeyForPaper(papers[j].path, papers[j].title)
+			})
+			got := make([]string, len(papers))
+			for i, paper := range papers {
+				got[i] = filepath.Base(paper.path)
+			}
+			if strings.Join(got, ",") != strings.Join(tt.want, ",") {
+				t.Fatalf("order = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestBestSourcePDFMapsLegacyRegionalCombinationSlugsExactly(t *testing.T) {
+	tests := []struct {
+		name  string
+		path  string
+		title string
+		year  int
+		want  string
+		pdfs  []string
+	}{
+		{
+			name:  "heilongjiang jilin liaoning",
+			path:  "content/1958/hei_ji_liao.tex",
+			title: "1958年黑吉辽卷",
+			year:  1958,
+			want:  "source/普通高考/1958/1958黑龙江,吉林,辽宁.pdf",
+			pdfs: []string{
+				"source/普通高考/1958/1958上海.pdf",
+				"source/普通高考/1958/1958黑龙江,吉林,辽宁.pdf",
+				"source/普通高考/1958/1958北京.pdf",
+			},
+		},
+		{
+			name:  "shanghai fujian",
+			path:  "content/1958/hu_min.tex",
+			title: "1958年沪闽卷",
+			year:  1958,
+			want:  "source/普通高考/1958/1958华东(上海,福建).pdf",
+			pdfs: []string{
+				"source/普通高考/1958/1958上海.pdf",
+				"source/普通高考/1958/1958华东(上海,福建).pdf",
+				"source/普通高考/1958/1958福建.pdf",
+			},
+		},
+		{
+			name:  "guangdong henan jiangsu guangxi",
+			path:  "content/2002/yue_yu_su_gui.tex",
+			title: "2002年粤豫苏桂卷",
+			year:  2002,
+			want:  "source/普通高考/2002/2002广东,河南,江苏,广西.pdf",
+			pdfs: []string{
+				"source/普通高考/2002/2002上海文.pdf",
+				"source/普通高考/2002/2002广东,河南,江苏,广西.pdf",
+				"source/普通高考/2002/2002全国新课程文.pdf",
+			},
+		},
+		{
+			name:  "guangdong guangxi",
+			path:  "content/2003/yue_gui.tex",
+			title: "2003年粤桂卷",
+			year:  2003,
+			want:  "source/普通高考/2003/2003广东,广西.pdf",
+			pdfs: []string{
+				"source/普通高考/2003/2003上海文.pdf",
+				"source/普通高考/2003/2003广东,广西.pdf",
+				"source/普通高考/2003/2003全国旧课程文.pdf",
+			},
+		},
+		{
+			name:  "beijing hunan hubei yunnan hainan guizhou liberal",
+			path:  "content/1993/jing_xiang_e_yun_qiong_gui_liberal.tex",
+			title: "1993年京湘鄂云琼贵卷（文）",
+			year:  1993,
+			want:  "source/普通高考/1993/1993新高考文(北京,湖南,湖北,云南,海南,贵州).pdf",
+			pdfs: []string{
+				"source/普通高考/1993/1993全国文.pdf",
+				"source/普通高考/1993/1993新高考文(北京,湖南,湖北,云南,海南,贵州).pdf",
+				"source/普通高考/1993/1993新高考理(北京,湖南,湖北,云南,海南,贵州).pdf",
+			},
+		},
+		{
+			name:  "beijing hunan hubei yunnan hainan guizhou science",
+			path:  "content/1993/jing_xiang_e_yun_qiong_gui_science.tex",
+			title: "1993年京湘鄂云琼贵卷（理）",
+			year:  1993,
+			want:  "source/普通高考/1993/1993新高考理(北京,湖南,湖北,云南,海南,贵州).pdf",
+			pdfs: []string{
+				"source/普通高考/1993/1993全国理.pdf",
+				"source/普通高考/1993/1993新高考文(北京,湖南,湖北,云南,海南,贵州).pdf",
+				"source/普通高考/1993/1993新高考理(北京,湖南,湖北,云南,海南,贵州).pdf",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := bestSourcePDF(tt.path, tt.title, tt.year, tt.pdfs); got != tt.want {
+				t.Fatalf("bestSourcePDF(%q) = %q, want %q", tt.path, got, tt.want)
+			}
+		})
 	}
 }
 
