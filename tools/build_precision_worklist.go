@@ -250,9 +250,23 @@ func sourcePDFScore(contentPath string, title string, year int, pdf string) int 
 	if wantsPreliminaryPaper(title, slug) != hasPDFMarker(pdf, "preliminary", "初试") {
 		return 0
 	}
+	if family, number, ok := specialPaperFamily(title, slug); ok {
+		if !matchesSpecialPaperFamily(pdfBase, family, number) || !matchesPaperGender(pdfBase, title, slug) {
+			return 0
+		}
+	}
+	regionalCombination := specialRegionalCombination(slug)
+	if len(regionalCombination) > 0 {
+		if !matchesRegionalCombination(pdfBase, regionalCombination) {
+			return 0
+		}
+	}
 	score := 0
 	if year > 0 && strings.Contains(pdfBase, strconv.Itoa(year)) {
 		score += 100
+	}
+	if len(regionalCombination) > 0 {
+		score += 220
 	}
 	if slug == "national" && pdfBase == strconv.Itoa(year) {
 		score += 80
@@ -346,6 +360,122 @@ func sourcePDFScore(contentPath string, title string, year int, pdf string) int 
 		score += 60
 	}
 	return score
+}
+
+// specialPaperFamily identifies repository paper families whose names must be
+// matched explicitly instead of falling back to year and liberal/science.
+func specialPaperFamily(title string, slug string) (family string, number string, ok bool) {
+	if strings.Contains(slug, "national") || strings.Contains(title, "全国") {
+		return "", "", false
+	}
+	switch {
+	case strings.Contains(slug, "syllabus") || strings.Contains(title, "大纲"):
+		return "大纲", specialPaperNumber(title, slug), true
+	case strings.Contains(slug, "new_curriculum") || strings.Contains(title, "新课标"):
+		return "新课标", specialPaperNumber(title, slug), true
+	default:
+		return "", "", false
+	}
+}
+
+func specialPaperNumber(title string, slug string) string {
+	for _, item := range []struct {
+		number string
+		tokens []string
+	}{
+		{"2", []string{"paper_2", "paper2", "II卷", "Ⅱ卷", "2卷", "二卷"}},
+		{"1", []string{"paper_1", "paper1", "I卷", "Ⅰ卷", "1卷", "一卷"}},
+	} {
+		for _, token := range item.tokens {
+			if strings.Contains(slug, token) || strings.Contains(title, token) {
+				return item.number
+			}
+		}
+	}
+	return ""
+}
+
+func matchesSpecialPaperFamily(pdfBase string, family string, number string) bool {
+	for _, alias := range specialPaperFamilyAliases(family) {
+		index := strings.Index(pdfBase, alias)
+		if index < 0 {
+			continue
+		}
+		rest := pdfBase[index+len(alias):]
+		pdfNumber := specialPDFNumberPrefix(rest)
+		if pdfNumber == number {
+			return true
+		}
+	}
+	return false
+}
+
+func specialPaperFamilyAliases(family string) []string {
+	switch family {
+	case "大纲":
+		return []string{"大纲", "旧课程"}
+	case "新课标":
+		return []string{"新课标", "新课程"}
+	default:
+		return []string{family}
+	}
+}
+
+func specialPDFNumberPrefix(rest string) string {
+	for _, item := range []struct {
+		number string
+		tokens []string
+	}{
+		{"2", []string{"II", "Ⅱ", "二", "2"}},
+		{"1", []string{"I", "Ⅰ", "一", "1"}},
+	} {
+		for _, token := range item.tokens {
+			if strings.HasPrefix(rest, token) {
+				return item.number
+			}
+		}
+	}
+	return ""
+}
+
+func matchesPaperGender(pdfBase string, title string, slug string) bool {
+	wantsLiberal := strings.Contains(slug, "liberal") || strings.Contains(title, "文")
+	wantsScience := strings.Contains(slug, "science") || strings.Contains(title, "理")
+	hasLiberal := strings.Contains(pdfBase, "文") || strings.Contains(pdfBase, "liberal")
+	hasScience := strings.Contains(pdfBase, "理") || strings.Contains(pdfBase, "science")
+	if wantsLiberal && hasScience && !hasLiberal {
+		return false
+	}
+	if wantsScience && hasLiberal && !hasScience {
+		return false
+	}
+	return true
+}
+
+func specialRegionalCombination(slug string) []string {
+	switch slug {
+	case "hei_ji_liao":
+		return []string{"黑龙江", "吉林", "辽宁"}
+	case "hu_min":
+		return []string{"上海", "福建"}
+	case "jing_xiang_e_yun_qiong_gui_liberal", "jing_xiang_e_yun_qiong_gui_science":
+		return []string{"北京", "湖南", "湖北", "云南", "海南", "贵州"}
+	case "yue_yu_su_gui":
+		return []string{"广东", "河南", "江苏", "广西"}
+	case "yue_gui":
+		return []string{"广东", "广西"}
+	default:
+		return nil
+	}
+}
+
+func matchesRegionalCombination(pdfBase string, regions []string) bool {
+	for _, region := range regions {
+		if !strings.Contains(pdfBase, region) {
+			return false
+		}
+	}
+	return true
 }
 
 func primaryPaperToken(title string, slug string) string {
@@ -513,12 +643,19 @@ func normalizePaperName(s string) string {
 func orderKeyForPaper(path string, title string) string {
 	slug := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	rank := "90"
-	if strings.Contains(slug, "national") || strings.Contains(title, "全国") {
+	switch {
+	case strings.Contains(slug, "new_gaokao") || strings.Contains(title, "新高考"):
 		rank = "00"
-	} else {
+	case strings.Contains(slug, "national") || strings.Contains(title, "全国"):
+		rank = "10"
+	case strings.Contains(slug, "new_curriculum") || strings.Contains(title, "新课标"):
+		rank = "20"
+	case strings.Contains(slug, "syllabus") || strings.Contains(title, "大纲"):
+		rank = "30"
+	default:
 		for _, item := range provinceOrder() {
 			if strings.Contains(slug, item.slug) || strings.Contains(title, item.name) {
-				rank = fmt.Sprintf("%02d", item.code)
+				rank = fmt.Sprintf("40_%02d", item.code)
 				break
 			}
 		}
