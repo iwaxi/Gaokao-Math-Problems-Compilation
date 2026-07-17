@@ -3101,3 +3101,15 @@ timestamp	event	content_path	agent_id	reason
 2026-07-15T18:33:28+08:00	complete	content/2001/national_new_curriculum_science.tex	/root/typeset_1977_liaoning	user_scope_crop_only_interrupted
 2026-07-15T18:33:28+08:00	complete	content/2024/national_paper_a_liberal.tex	/root/typeset_2008_sichuan_postponed_liberal	user_scope_crop_only_interrupted
 2026-07-15T18:33:28+08:00	complete	content/2025/shanghai_spring.tex	/root/typeset_2024_shanghai	user_scope_crop_only_interrupted
+2026-07-16T11:52:06+08:00	risk	content/2023/national_paper_b_liberal.tex	/root/fix_2023_npb_liberal	user_reported_missing_fill_in_question_full_reaudit_started
+2026-07-16T11:56:12+08:00	complete	content/2023/national_paper_b_liberal.tex	/root/fix_2023_npb_liberal	user_report_fix_changed_requires_fresh_review
+2026-07-16T11:56:31+08:00	risk	content/2023/national_paper_b_liberal.tex	/root/review_2023_npb_liberal_fresh	fresh_full_review_after_user_report_fix_started
+2026-07-16T12:09:41+08:00	complete	content/2023/national_paper_b_liberal.tex	/root/review_2023_npb_liberal_fresh	fresh_review_changed_requires_another_fresh_review
+2026-07-16T12:09:56+08:00	risk	content/2023/national_paper_b_liberal.tex	/root/review_2023_npb_liberal_final	second_fresh_full_review_after_changes_started
+2026-07-16T12:14:48+08:00	complete	content/2023/national_paper_b_liberal.tex	/root/review_2023_npb_liberal_final	fresh_review_changed_requires_another_fresh_review
+2026-07-16T12:15:13+08:00	risk	content/2023/national_paper_b_liberal.tex	/root/review_2023_npb_liberal_final2	third_fresh_full_review_after_changes_started
+2026-07-16T12:19:19+08:00	complete	content/2023/national_paper_b_liberal.tex	/root/review_2023_npb_liberal_final2	fresh_review_changed_requires_another_fresh_review
+2026-07-16T12:19:40+08:00	risk	content/2023/national_paper_b_liberal.tex	/root/review_2023_npb_liberal_final3	fourth_fresh_full_review_after_changes_started
+2026-07-16T12:25:13+08:00	complete	content/2023/national_paper_b_liberal.tex	/root/review_2023_npb_liberal_final3	fresh_review_changed_requires_another_fresh_review
+2026-07-16T12:25:34+08:00	risk	content/2023/national_paper_b_liberal.tex	/root/review_2023_npb_liberal_final4	fifth_fresh_full_review_after_changes_started
+2026-07-16T12:29:56+08:00	pass	content/2023/national_paper_b_liberal.tex	/root/review_2023_npb_liberal_final4	fresh_review_zero_change_compile_pass
