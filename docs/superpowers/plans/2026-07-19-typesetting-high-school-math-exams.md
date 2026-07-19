@@ -452,7 +452,8 @@ Run:
 
 ```bash
 cd /home/lenovo/.codex/skills/typesetting-high-school-math-exams/scripts
-GO111MODULE=off go test -run 'Test(ParseManifest|Rejects|Solid|PGFPlots|AssetMirror)' -v
+GO111MODULE=off go test -run 'Test(ParseManifest|Rejects|Solid|PGFPlots|AssetMirror)' -v \
+  repaint_harness.go repaint_harness_test.go
 ```
 
 Expected: FAIL，原因是 harness 类型和函数尚不存在。
@@ -491,7 +492,8 @@ Run:
 
 ```bash
 cd /home/lenovo/.codex/skills/typesetting-high-school-math-exams/scripts
-GO111MODULE=off go test -run 'Test(ParseManifest|Rejects|Solid|PGFPlots|AssetMirror)' -v
+GO111MODULE=off go test -run 'Test(ParseManifest|Rejects|Solid|PGFPlots|AssetMirror)' -v \
+  repaint_harness.go repaint_harness_test.go
 ```
 
 Expected: 全部 PASS。
@@ -605,8 +607,10 @@ Run:
 
 ```bash
 cd /home/lenovo/.codex/skills/typesetting-high-school-math-exams/scripts
-GO111MODULE=off go test -v
-GO111MODULE=off go vet
+GO111MODULE=off go test -v crop_grid.go crop_grid_test.go
+GO111MODULE=off go vet crop_grid.go
+GO111MODULE=off go test -v repaint_harness.go repaint_harness_test.go
+GO111MODULE=off go vet repaint_harness.go
 ```
 
 Expected: 所有测试 PASS，`go vet` 无输出。
