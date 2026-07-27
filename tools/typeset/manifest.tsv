@@ -531,7 +531,7 @@ content/2013/guangxi_science.tex	source/普通高考/2013/2013大纲理(广西).
 content/2013/chongqing_liberal.tex	source/普通高考/2013/2013重庆文.pdf	completed	-
 content/2013/chongqing_science.tex	source/普通高考/2013/2013重庆理.pdf	completed	-
 content/2013/sichuan_liberal.tex	source/普通高考/2013/2013四川文.pdf	completed	-
-content/2013/sichuan_science.tex	source/普通高考/2013/2013四川理.pdf	completed	-
+content/2013/sichuan_science.tex	source/普通高考/2013/2013四川理.pdf	processing	-
 content/2013/shaanxi_liberal.tex	source/普通高考/2013/2013陕西文.pdf	completed	-
 content/2013/shaanxi_science.tex	source/普通高考/2013/2013陕西理.pdf	completed	-
 content/2014/beijing_liberal.tex	source/普通高考/2014/2014北京文.pdf	completed	-
@@ -601,7 +601,7 @@ content/2015/sichuan_science.tex	source/普通高考/2015/2015四川理.pdf	comp
 content/2015/shaanxi_liberal.tex	source/普通高考/2015/2015陕西文.pdf	completed	-
 content/2015/shaanxi_science.tex	source/普通高考/2015/2015陕西理.pdf	completed	-
 content/2016/national_paper_1_liberal.tex	source/普通高考/2016/2016全国1文(河南,河北,山西,江西,湖北,湖南,广东,安徽,福建).pdf	completed	-
-content/2016/national_paper_1_science.tex	source/普通高考/2016/2016全国1理(河南,河北,山西,江西,湖北,湖南,广东,安徽,福建).pdf	completed	-
+content/2016/national_paper_1_science.tex	source/普通高考/2016/2016全国1理(河南,河北,山西,江西,湖北,湖南,广东,安徽,福建).pdf	processing	-
 content/2016/national_paper_2_liberal.tex	source/普通高考/2016/2016全国2文(甘肃,青海,内蒙古,黑龙江,吉林,辽宁,海南,宁夏,新疆,西藏,陕西,重庆).pdf	processing	-
 content/2016/national_paper_2_science.tex	source/普通高考/2016/2016全国2理(甘肃,青海,内蒙古,黑龙江,吉林,辽宁,海南,宁夏,新疆,西藏,陕西,重庆).pdf	processing	-
 content/2016/national_paper_3_liberal.tex	source/普通高考/2016/2016全国3文(云南,广西,贵州).pdf	completed	-
@@ -676,8 +676,8 @@ content/2020/shanghai.tex	source/普通高考/2020/2020上海.pdf	completed	-
 content/2020/shanghai_spring.tex	source/春季高考/2020/2020春季上海.pdf	completed	-
 content/2020/jiangsu.tex	source/普通高考/2020/2020江苏.pdf	completed	-
 content/2020/zhejiang.tex	source/普通高考/2020/2020浙江.pdf	completed	-
-content/2021/national_paper_a_liberal.tex	source/普通高考/2021/2021全国甲文(云南,广西,贵州,西藏,四川).pdf	completed	-
-content/2021/national_paper_a_science.tex	source/普通高考/2021/2021全国甲理(云南,广西,贵州,西藏,四川).pdf	completed	-
+content/2021/national_paper_a_liberal.tex	source/普通高考/2021/2021全国甲文(云南,广西,贵州,西藏,四川).pdf	processing	-
+content/2021/national_paper_a_science.tex	source/普通高考/2021/2021全国甲理(云南,广西,贵州,西藏,四川).pdf	processing	-
 content/2021/national_paper_b_liberal.tex	source/普通高考/2021/2021全国乙文(河南,山西,江西,安徽,陕西,甘肃,青海,内蒙古,黑龙江,吉林,.宁夏,新疆).pdf	completed	-
 content/2021/national_paper_b_science.tex	source/普通高考/2021/2021全国乙理(河南,山西,江西,安徽,陕西,甘肃,青海,内蒙古,黑龙江,吉林,.宁夏,新疆).pdf	completed	-
 content/2021/beijing.tex	source/普通高考/2021/2021北京.pdf	completed	-

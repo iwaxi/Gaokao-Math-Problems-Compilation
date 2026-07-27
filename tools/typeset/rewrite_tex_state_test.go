@@ -1,6 +1,899 @@
 package main
 
-import "testing"
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+func TestRewriteSpecialPunctuationOnlyTextParentheses(t *testing.T) {
+	input := strings.Join([]string{
+		`在“三位递增数”(如 137, 359 等).`,
+		`内含 \(x(y)\) 的行不应改写。`,
+		`\text{中文(命令括号)} 不应改写。`,
+		`\bitmapfigure[max width=0.4\linewidth]{img/foo(bar).png}`,
+		`ambiguous (a+b) pair.`,
+		`% 注释中的 (括号) 不应改写`,
+	}, "\n")
+	want := strings.Join([]string{
+		`在“三位递增数”（如 137, 359 等）.`,
+		`内含 \(x(y)\) 的行不应改写。`,
+		`\text{中文(命令括号)} 不应改写。`,
+		`\bitmapfigure[max width=0.4\linewidth]{img/foo(bar).png}`,
+		`ambiguous (a+b) pair.`,
+		`% 注释中的 (括号) 不应改写`,
+	}, "\n")
+
+	got, changes := rewriteSpecialPunctuationFile("content/2015/shandong_science.tex", input)
+	if got != want {
+		t.Fatalf("rewriteSpecialPunctuationFile text parentheses = %q, want %q", got, want)
+	}
+	for _, change := range changes {
+		if change.kind != "text_halfwidth_paren" {
+			t.Fatalf("unexpected change kind %q; want only text_halfwidth_paren", change.kind)
+		}
+	}
+	if len(changes) != 1 {
+		t.Fatalf("change count = %d, want 1", len(changes))
+	}
+}
+
+func TestRewriteFileSpecialPunctuationOnlyBypassesDefaultStages(t *testing.T) {
+	old := onlySpecialPunctuation
+	onlySpecialPunctuation = true
+	defer func() { onlySpecialPunctuation = old }()
+
+	input := "\\chapter{1999年上海卷（秋）}\n" +
+		"在“三位递增数”(如 137 等)，旧符号 tgA 不应触发默认阶段。\n"
+	got, changes := rewriteFile("content/2099/special.tex", input)
+	want := "\\chapter{1999年上海卷（秋）}\n" +
+		"在“三位递增数”（如 137 等），旧符号 tgA 不应触发默认阶段。\n"
+	if got != want {
+		t.Fatalf("rewriteFile special-only bypass = %q, want %q", got, want)
+	}
+	if len(changes) != 1 || changes[0].kind != "text_halfwidth_paren" {
+		t.Fatalf("special-only change list = %#v, want one text_halfwidth_paren change", changes)
+	}
+}
+
+func TestRewriteSpecialPunctuationOnlyAtomicTextPairs(t *testing.T) {
+	input := strings.Join([]string{
+		`区间 [45,55) 内保持原样。`,
+		`点 (3,0) 与点 (0, 2a+3) 保持原样。`,
+		`公式 \(formula\) (x > 0) 保持原样。`,
+		`椭圆 \(C: x = 1 (a>b>0)\) 尾部保持原样。`,
+		`公式尾 \(x=1\) (其中 x>0) 保持原样。`,
+		`含糊 (a+b) 配对保持原样。`,
+		`未配对 (说明保持原样。`,
+		`\text{命令(括号)} 与 \bitmapfigure{img/foo(bar).png} 保持原样。`,
+		`\text {带空格的命令(括号)} 保持原样。`,
+		`% 注释 (括号) 保持原样。`,
+		`“递增数”(如 137, 359 等)`,
+		`(用数字作答)`,
+		`(i 是虚数单位)`,
+		`(其中 \(x>0\))`,
+	}, "\n")
+	want := strings.Join([]string{
+		`区间 [45,55) 内保持原样。`,
+		`点 (3,0) 与点 (0, 2a+3) 保持原样。`,
+		`公式 \(formula\) (x > 0) 保持原样。`,
+		`椭圆 \(C: x = 1 (a>b>0)\) 尾部保持原样。`,
+		`公式尾 \(x=1\) (其中 x>0) 保持原样。`,
+		`含糊 (a+b) 配对保持原样。`,
+		`未配对 (说明保持原样。`,
+		`\text{命令(括号)} 与 \bitmapfigure{img/foo(bar).png} 保持原样。`,
+		`\text {带空格的命令(括号)} 保持原样。`,
+		`% 注释 (括号) 保持原样。`,
+		`“递增数”（如 137, 359 等）`,
+		`（用数字作答）`,
+		`（i 是虚数单位）`,
+		`（其中 \(x>0\)）`,
+	}, "\n")
+
+	got, changes := rewriteSpecialPunctuationFile("content/2015/shandong_science.tex", input)
+	if got != want {
+		t.Fatalf("atomic text pair rewrite = %q, want %q", got, want)
+	}
+	if len(changes) != 4 {
+		t.Fatalf("change count = %d, want 4 complete pairs", len(changes))
+	}
+	for _, change := range changes {
+		if change.kind != "text_halfwidth_paren" {
+			t.Fatalf("unexpected change kind %q, want only text_halfwidth_paren", change.kind)
+		}
+	}
+}
+
+func TestRewriteSpecialPunctuationOnlyTextCommaSemicolon(t *testing.T) {
+	input := strings.Join([]string{
+		`条件一, 条件二; 因此`,
+		`\(x+y\), \(f(t)\); \(u-v\)`,
+		`a, 中文`,
+		`中文; a`,
+		`若 \(a>0\), 则函数递增`,
+		`数字 1,000 与数据 137, 359 保持原样。`,
+		`ASCII alpha,beta 与 x=1; y=2 保持原样。`,
+		`坐标 (1,2)、区间 [1,2) 与 f(x,y) 保持原样。`,
+		`\(x,y;z\) 与 \[x,y;z\] 及 $x,y;z$ 保持原样。`,
+		`\foo[label=a,b; c]{x,y;z} 与 img/a,b;c.png 保持原样。`,
+		`https://a.example/x,y;z 保持原样。`,
+		`\verb|中文,文本; (括号)| 保持原样。`,
+		`img/中文(foo).png、img/中文(附图).png 与 img/中文,文本;图.png 保持原样。`,
+		`% 注释中文, 中文; 保持原样。`,
+	}, "\n")
+	want := strings.Join([]string{
+		`条件一， 条件二； 因此`,
+		`\(x+y\)， \(f(t)\)； \(u-v\)`,
+		`a， 中文`,
+		`中文； a`,
+		`若 \(a>0\)， 则函数递增`,
+		`数字 1,000 与数据 137, 359 保持原样。`,
+		`ASCII alpha,beta 与 x=1; y=2 保持原样。`,
+		`坐标 (1,2)、区间 [1,2) 与 f(x,y) 保持原样。`,
+		`\(x\)，\(y;z\) 与 \[x,y;z\] 及 $x,y;z$ 保持原样。`,
+		`\foo[label=a,b; c]{x,y;z} 与 img/a,b;c.png 保持原样。`,
+		`https://a.example/x,y;z 保持原样。`,
+		`\verb|中文,文本; (括号)| 保持原样。`,
+		`img/中文(foo).png、img/中文(附图).png 与 img/中文,文本;图.png 保持原样。`,
+		`% 注释中文, 中文; 保持原样。`,
+	}, "\n")
+
+	got, changes := rewriteSpecialPunctuationFile("content/2099/special.tex", input)
+	if got != want {
+		t.Fatalf("text comma/semicolon rewrite = %q, want %q", got, want)
+	}
+	kindCounts := map[string]int{}
+	for _, change := range changes {
+		kindCounts[change.kind]++
+	}
+	if kindCounts["inline_math_object_list"] != 1 || kindCounts["text_halfwidth_comma"] != 4 || kindCounts["text_halfwidth_semicolon"] != 3 || len(kindCounts) != 3 {
+		t.Fatalf("change kinds = %#v, want one inline-list, four comma, and three semicolon line changes", kindCounts)
+	}
+}
+
+func TestRewriteSpecialPunctuationOnlyTextColon(t *testing.T) {
+	input := strings.Join([]string{
+		`条件一: 条件二`,
+		`若 \(a>0\): 则函数递增`,
+		`若 \(a>0\):\(b>0\) 则结论成立`,
+		`条件为 \(P\):`,
+		`\(A:B\) 与数值比 3:2 保持原样。`,
+		`URL https://a.example/x:y 与路径 img/a:b.png 保持原样。`,
+		`\foo[label=a:b]{x:y} 与 \label{sec:a}: 正文保持原样。`,
+		`% 注释中文: 中文保持原样。`,
+	}, "\n")
+	want := strings.Join([]string{
+		`条件一： 条件二`,
+		`若 \(a>0\)： 则函数递增`,
+		`若 \(a>0\)：\(b>0\) 则结论成立`,
+		`条件为 \(P\)：`,
+		`\(A:B\) 与数值比 3:2 保持原样。`,
+		`URL https://a.example/x:y 与路径 img/a:b.png 保持原样。`,
+		`\foo[label=a:b]{x:y} 与 \label{sec:a}: 正文保持原样。`,
+		`% 注释中文: 中文保持原样。`,
+	}, "\n")
+
+	got, changes := rewriteSpecialPunctuationFile("content/2099/special.tex", input)
+	if got != want {
+		t.Fatalf("text colon rewrite = %q, want %q", got, want)
+	}
+	if len(changes) != 4 {
+		t.Fatalf("change count = %d, want 4 colon changes", len(changes))
+	}
+	for _, change := range changes {
+		if change.kind != "text_halfwidth_colon" {
+			t.Fatalf("unexpected change kind %q, want text_halfwidth_colon", change.kind)
+		}
+	}
+}
+
+func TestRewriteSpecialPunctuationOnlyProtectsMultilineCommandArguments(t *testing.T) {
+	input := strings.Join([]string{
+		`\foo[可选参数一:参数二,参数三;参数四(括号)]{`,
+		`命令参数一:命令参数二,命令参数三;命令参数四(括号)`,
+		`嵌套{内层:值,另一值;还有值}`,
+		`}闭合后正文一: 正文二, 正文三; 正文四(说明)`,
+		`正文五: 正文六, 正文七; 正文八(说明)`,
+	}, "\n")
+	want := strings.Join([]string{
+		`\foo[可选参数一:参数二,参数三;参数四(括号)]{`,
+		`命令参数一:命令参数二,命令参数三;命令参数四(括号)`,
+		`嵌套{内层:值,另一值;还有值}`,
+		`}闭合后正文一： 正文二， 正文三； 正文四（说明）`,
+		`正文五： 正文六， 正文七； 正文八（说明）`,
+	}, "\n")
+
+	got, _ := rewriteSpecialPunctuationFile("content/2099/special.tex", input)
+	if got != want {
+		t.Fatalf("multiline command argument protection = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteSpecialPunctuationOnlyProtectsStarredCommandArguments(t *testing.T) {
+	input := strings.Join([]string{
+		`\foo*{参数一:参数二,参数三;参数四(括号)}`,
+		`\includegraphics*{`,
+		`跨行参数一:跨行参数二,跨行参数三;跨行参数四(括号)`,
+		`}闭合后正文一: 正文二, 正文三; 正文四(说明)`,
+	}, "\n")
+	want := strings.Join([]string{
+		`\foo*{参数一:参数二,参数三;参数四(括号)}`,
+		`\includegraphics*{`,
+		`跨行参数一:跨行参数二,跨行参数三;跨行参数四(括号)`,
+		`}闭合后正文一： 正文二， 正文三； 正文四（说明）`,
+	}, "\n")
+
+	got, _ := rewriteSpecialPunctuationFile("content/2099/special.tex", input)
+	if got != want {
+		t.Fatalf("starred command argument protection = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteSpecialPunctuationOnlyProtectsPendingCommandArguments(t *testing.T) {
+	input := strings.Join([]string{
+		`\foo`,
+		`{参数一:参数二,参数三;参数四(括号)}`,
+		`闭合后正文一: 正文二, 正文三; 正文四(说明)`,
+		`{独立正文一: 独立正文二, 独立正文三; 独立正文四(说明)}`,
+		`\foo*[可选参数:保持]`,
+		`{跨行参数一:跨行参数二,跨行参数三;跨行参数四(括号)}`,
+		`闭合后正文五: 正文六, 正文七; 正文八(说明)`,
+		`\item`,
+		`{普通正文: 普通正文, 普通正文; 普通正文(说明)}`,
+		`\choices`,
+		`{\( \left[-\frac{3}{2\e},1\right) \)}`,
+		`后续正文: 后续正文, 后续正文; 后续正文(说明)}`,
+	}, "\n")
+	want := strings.Join([]string{
+		`\foo`,
+		`{参数一:参数二,参数三;参数四(括号)}`,
+		`闭合后正文一： 正文二， 正文三； 正文四（说明）`,
+		`{独立正文一： 独立正文二， 独立正文三； 独立正文四（说明）}`,
+		`\foo*[可选参数:保持]`,
+		`{跨行参数一:跨行参数二,跨行参数三;跨行参数四(括号)}`,
+		`闭合后正文五： 正文六， 正文七； 正文八（说明）`,
+		`\item`,
+		`{普通正文： 普通正文， 普通正文； 普通正文（说明）}`,
+		`\choices`,
+		`{\( \left[-\frac{3}{2\e},1\right) \)}`,
+		`后续正文： 后续正文， 后续正文； 后续正文（说明）}`,
+	}, "\n")
+
+	got, _ := rewriteSpecialPunctuationFile("content/2099/special.tex", input)
+	if got != want {
+		t.Fatalf("pending command argument protection = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteSpecialPunctuationOnlySimpleMathObjectLists(t *testing.T) {
+	input := strings.Join([]string{
+		`点 \(A, M, B, N\) 共线。`,
+		`标签 \(A_{1}, B_2, C'\) 依次排列。`,
+		`空白 \( A, B, C \) 必须保留。`,
+		`无分隔空格 \(A,M\) 保持原样。`,
+		`坐标 \((1,2)\) 保持原样。`,
+		`区间 \([1,2)\) 保持原样。`,
+		`向量分量 \((x,y,z)\) 保持原样。`,
+		`函数 \(f(x,y)\) 保持原样。`,
+		`数值对 \(1,2\) 保持原样。`,
+		`集合 \(\{A,B\}\) 保持原样。`,
+		`矩阵 \(\begin{pmatrix}1,2\\3,4\end{pmatrix}\) 保持原样。`,
+		`小写变量 \(x,y\) 保持原样。`,
+		`歧义表达 \(A+B,C\) 保持原样。`,
+	}, "\n")
+	want := strings.Join([]string{
+		`点 \(A\)，\(M\)，\(B\)，\(N\) 共线。`,
+		`标签 \(A_{1}\)，\(B_2\)，\(C'\) 依次排列。`,
+		`空白 \(A\)，\(B\)，\(C\) 必须保留。`,
+		`无分隔空格 \(A\)，\(M\) 保持原样。`,
+		`坐标 \((1,2)\) 保持原样。`,
+		`区间 \([1,2)\) 保持原样。`,
+		`向量分量 \((x,y,z)\) 保持原样。`,
+		`函数 \(f(x,y)\) 保持原样。`,
+		`数值对 \(1,2\) 保持原样。`,
+		`集合 \(\{A,B\}\) 保持原样。`,
+		`矩阵 \(\begin{pmatrix}1,2\\3,4\end{pmatrix}\) 保持原样。`,
+		`小写变量 \(x\)，\(y\) 保持原样。`,
+		`歧义表达 \(A+B\)，\(C\) 保持原样。`,
+	}, "\n")
+
+	got, changes := rewriteSpecialPunctuationFile("content/2099/special.tex", input)
+	if got != want {
+		t.Fatalf("simple math object list rewrite = %q, want %q", got, want)
+	}
+	if len(changes) != 6 {
+		t.Fatalf("change count = %d, want 6 inline-math list changes", len(changes))
+	}
+	for _, change := range changes {
+		if change.kind != "inline_math_object_list" {
+			t.Fatalf("unexpected change kind %q, want inline_math_object_list", change.kind)
+		}
+	}
+}
+
+func TestRewriteSpecialPunctuationOnlyCompoundMathObjectListsAndTrimSingle(t *testing.T) {
+	input := strings.Join([]string{
+		`点 \(AB, AD, DD_{1}, BB_{1}, A_{1}B_{1}, A_{1}D_{1}\) 共线。`,
+		`单项 \( F\) 应去除边界空格。`,
+		`非简单 \(AB+CD, EF\) 保持原样。`,
+		`坐标 \((A,B)\)、集合 \(\{AB, CD\}\)、函数 \(f(AB, CD)\) 保持原样。`,
+	}, "\n")
+	want := strings.Join([]string{
+		`点 \(AB\)，\(AD\)，\(DD_{1}\)，\(BB_{1}\)，\(A_{1}B_{1}\)，\(A_{1}D_{1}\) 共线。`,
+		`单项 \(F\) 应去除边界空格。`,
+		`非简单 \(AB+CD\)，\(EF\) 保持原样。`,
+		`坐标 \((A,B)\)、集合 \(\{AB, CD\}\)、函数 \(f(AB, CD)\) 保持原样。`,
+	}, "\n")
+
+	got, changes := rewriteSpecialPunctuationFile("content/2099/special.tex", input)
+	if got != want {
+		t.Fatalf("compound math object rewrite = %q, want %q", got, want)
+	}
+	if len(changes) != 3 {
+		t.Fatalf("change count = %d, want 3 inline_math_object_list changes", len(changes))
+	}
+	for _, change := range changes {
+		if change.kind != "inline_math_object_list" {
+			t.Fatalf("unexpected change kind %q, want inline_math_object_list", change.kind)
+		}
+	}
+}
+
+func TestRewriteSpecialPunctuationOnlyTopLevelMathExpressionLists(t *testing.T) {
+	input := strings.Join([]string{
+		`字母 \(a, b, c\)。`,
+		`下标 \(x_0, y_0\)。`,
+		`希腊字母 \(\alpha, \beta\)。`,
+		`方程 \(x=1, y=2\)。`,
+		`三角函数 \(\tan \alpha=\frac12, \tan \beta=\frac13\)。`,
+		`集合和元素 \(\{a,b\}, c\)。`,
+	}, "\n")
+	want := strings.Join([]string{
+		`字母 \(a\)，\(b\)，\(c\)。`,
+		`下标 \(x_0\)，\(y_0\)。`,
+		`希腊字母 \(\alpha\)，\(\beta\)。`,
+		`方程 \(x=1\)，\(y=2\)。`,
+		`三角函数 \(\tan \alpha=\frac12\)，\(\tan \beta=\frac13\)。`,
+		`集合和元素 \(\{a,b\}\)，\(c\)。`,
+	}, "\n")
+
+	got, changes := rewriteSpecialPunctuationFile("content/2099/special.tex", input)
+	if got != want {
+		t.Fatalf("top-level math expression list rewrite = %q, want %q", got, want)
+	}
+	if len(changes) != 6 {
+		t.Fatalf("change count = %d, want 6 inline-math list changes", len(changes))
+	}
+}
+
+func TestRewriteSpecialPunctuationOnlyProtectsNestedMathCommasAndMalformedLists(t *testing.T) {
+	input := strings.Join([]string{
+		`坐标 \((1,2)\) 保持原样。`,
+		`区间 \([1,2]\) 保持原样。`,
+		`函数 \(f(x,y)\) 保持原样。`,
+		`矩阵 \(\begin{pmatrix}1,2\\3,4\end{pmatrix}\) 保持原样。`,
+		`分段 \(\begin{cases}x=1,y=2\\x=3,y=4\end{cases}\) 保持原样。`,
+		`对齐 \(\begin{aligned}a,b\\c,d\end{aligned}\) 保持原样。`,
+		`数组 \(\begin{array}{cc}1,2\\3,4\end{array}\) 保持原样。`,
+		`尖括号 \(\langle x,y\rangle, z\) 保持外层列举。`,
+		`绝对值 \(\lvert x,y\rvert, z\) 保持外层列举。`,
+		`范数 \(\Vert x,y\Vert, z\) 保持外层列举。`,
+		`界符 \(\left\langle x,y\right\rangle, z\)、\(\lbrace x,y\rbrace, z\)、\(\lbrack x,y\rbrack, z\)。`,
+		`地板 \(\lfloor x,y\rfloor, z\)、天花板 \(\lceil x,y\rceil, z\)。`,
+		`竖线 \(\vert x,y\vert, z\)、\(\|x,y\|, z\)。`,
+		`未配平 \(\langle x,y, z\) 保持原样。`,
+		`千分位 \(1,000,000\) 保持原样。`,
+		`尾逗号 \(a,b,\) 保持原样。`,
+		`不配平 \((a,b\) 保持原样。`,
+	}, "\n")
+	want := strings.Join([]string{
+		`坐标 \((1,2)\) 保持原样。`,
+		`区间 \([1,2]\) 保持原样。`,
+		`函数 \(f(x,y)\) 保持原样。`,
+		`矩阵 \(\begin{pmatrix}1,2\\3,4\end{pmatrix}\) 保持原样。`,
+		`分段 \(\begin{cases}x=1,y=2\\x=3,y=4\end{cases}\) 保持原样。`,
+		`对齐 \(\begin{aligned}a,b\\c,d\end{aligned}\) 保持原样。`,
+		`数组 \(\begin{array}{cc}1,2\\3,4\end{array}\) 保持原样。`,
+		`尖括号 \(\langle x,y\rangle\)，\(z\) 保持外层列举。`,
+		`绝对值 \(\lvert x,y\rvert\)，\(z\) 保持外层列举。`,
+		`范数 \(\Vert x,y\Vert\)，\(z\) 保持外层列举。`,
+		`界符 \(\left\langle x,y\right\rangle\)，\(z\)、\(\lbrace x,y\rbrace\)，\(z\)、\(\lbrack x,y\rbrack\)，\(z\)。`,
+		`地板 \(\lfloor x,y\rfloor\)，\(z\)、天花板 \(\lceil x,y\rceil\)，\(z\)。`,
+		`竖线 \(\vert x,y\vert\)，\(z\)、\(\|x,y\|\)，\(z\)。`,
+		`未配平 \(\langle x,y, z\) 保持原样。`,
+		`千分位 \(1,000,000\) 保持原样。`,
+		`尾逗号 \(a,b,\) 保持原样。`,
+		`不配平 \((a,b\) 保持原样。`,
+	}, "\n")
+
+	got, changes := rewriteSpecialPunctuationFile("content/2099/special.tex", input)
+	if got != want {
+		t.Fatalf("protected or malformed math list changed = %q, want %q", got, want)
+	}
+	if len(changes) != 6 {
+		t.Fatalf("change count = %d, want 6", len(changes))
+	}
+}
+
+func TestRewriteSpecialPunctuationOnlyNumericTextLists(t *testing.T) {
+	input := strings.Join([]string{
+		`近三年数据为 140, 110, 160。`,
+		`测量值为 1.5, 2.0, 3.25。`,
+		`报价 1,000 元保持原样。`,
+		`数对 (140, 110, 160) 保持原样。`,
+		`区间 [140, 110, 160) 保持原样。`,
+		`函数 f(140, 110, 160) 保持原样。`,
+		`两个数 140, 110 保持原样。`,
+		`混合列表 2, 3, 3, 7, a, b, 12, 13.7, 18.3, 20 保持原样。`,
+		`数学 \(140, 110, 160\) 保持原样。`,
+		`\foo{140, 110, 160} 保持原样。`,
+		`img/140, 110, 160.png 保持原样。`,
+		`% 注释 140, 110, 160 保持原样。`,
+	}, "\n")
+	want := strings.Join([]string{
+		`近三年数据为 140， 110， 160。`,
+		`测量值为 1.5， 2.0， 3.25。`,
+		`报价 1,000 元保持原样。`,
+		`数对 (140, 110, 160) 保持原样。`,
+		`区间 [140, 110, 160) 保持原样。`,
+		`函数 f(140, 110, 160) 保持原样。`,
+		`两个数 140, 110 保持原样。`,
+		`混合列表 2, 3, 3, 7, a, b, 12, 13.7, 18.3, 20 保持原样。`,
+		`数学 \(140\)，\(110\)，\(160\) 保持原样。`,
+		`\foo{140, 110, 160} 保持原样。`,
+		`img/140, 110, 160.png 保持原样。`,
+		`% 注释 140, 110, 160 保持原样。`,
+	}, "\n")
+
+	got, changes := rewriteSpecialPunctuationFile("content/2099/special.tex", input)
+	if got != want {
+		t.Fatalf("numeric text list rewrite = %q, want %q", got, want)
+	}
+	if len(changes) != 3 {
+		t.Fatalf("change count = %d, want 3 numeric-list line changes", len(changes))
+	}
+	kindCounts := map[string]int{}
+	for _, change := range changes {
+		kindCounts[change.kind]++
+	}
+	if kindCounts["inline_math_object_list"] != 1 || kindCounts["text_halfwidth_comma"] != 2 {
+		t.Fatalf("unexpected numeric-list change kinds: %#v", kindCounts)
+	}
+}
+
+func TestRewriteSpecialPunctuationOnlyFormulaLineEndContinuation(t *testing.T) {
+	input := strings.Join([]string{
+		`若 \(a>0\),`,
+		`则函数递增。`,
+		`条件为 \(P\);`,
+		`因此结论成立。`,
+		`若 \(b>0\), % 注释保持`,
+		`则另一函数递增。`,
+		`路径 img/formula\(x\),`,
+		`下一行保持原样。`,
+	}, "\n")
+	want := strings.Join([]string{
+		`若 \(a>0\)，`,
+		`则函数递增。`,
+		`条件为 \(P\)；`,
+		`因此结论成立。`,
+		`若 \(b>0\), % 注释保持`,
+		`则另一函数递增。`,
+		`路径 img/formula\(x\),`,
+		`下一行保持原样。`,
+	}, "\n")
+
+	got, changes := rewriteSpecialPunctuationFile("content/2099/special.tex", input)
+	if got != want {
+		t.Fatalf("formula line-end continuation rewrite = %q, want %q", got, want)
+	}
+	if len(changes) != 2 {
+		t.Fatalf("change count = %d, want comma and semicolon line changes", len(changes))
+	}
+}
+
+func TestRewriteSpecialPunctuationOnlyFormulaLineEndIsAlwaysTextPunctuation(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{
+			name:  "EOF",
+			input: `结论为 \(P\),`,
+			want:  `结论为 \(P\)，`,
+		},
+		{
+			name:  "blank next line",
+			input: "结论为 \\(P\\);\n\n下一段。",
+			want:  "结论为 \\(P\\)；\n\n下一段。",
+		},
+		{
+			name:  "item next line",
+			input: "条件为 \\(P\\),\n\\item 下一项。",
+			want:  "条件为 \\(P\\)，\n\\item 下一项。",
+		},
+		{
+			name:  "command next line",
+			input: "条件为 \\(P\\);\n\\begin{answer}",
+			want:  "条件为 \\(P\\)；\n\\begin{answer}",
+		},
+		{
+			name:  "trailing comment protected",
+			input: "条件为 \\(P\\), % 注释保持\n\\item 下一项。",
+			want:  "条件为 \\(P\\), % 注释保持\n\\item 下一项。",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, _ := rewriteSpecialPunctuationFile("content/2099/special.tex", tt.input)
+			if got != tt.want {
+				t.Fatalf("formula line-end rewrite = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRewriteSpecialPunctuationOnlyHanTextLineEndPunctuation(t *testing.T) {
+	input := strings.Join([]string{
+		`数据的茎叶图如下:`,
+		`条件如下;`,
+		`答案为,`,
+		`结论为 \(P\):`,
+		`URL https://a.example/x:y:`,
+		`路径 img/a:b.png:`,
+		`\(A:B\):`,
+		`ASCII alpha;`,
+		`% 注释中文:`,
+	}, "\n")
+	want := strings.Join([]string{
+		`数据的茎叶图如下：`,
+		`条件如下；`,
+		`答案为，`,
+		`结论为 \(P\)：`,
+		`URL https://a.example/x:y:`,
+		`路径 img/a:b.png:`,
+		`\(A:B\)：`,
+		`ASCII alpha;`,
+		`% 注释中文:`,
+	}, "\n")
+
+	got, _ := rewriteSpecialPunctuationFile("content/2099/special.tex", input)
+	if got != want {
+		t.Fatalf("Han text line-end punctuation = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteSpecialPunctuationOnlyLineEndUsesWholeTextContext(t *testing.T) {
+	input := strings.Join([]string{
+		`前3项依次为5,3,2;`,
+		`...平面 BDE;`,
+		`充要条件\fillinblank{};`,
+		`ASCII 123;`,
+		`路径 img/a:b.png;`,
+		`结论为 \[x\]:`,
+	}, "\n")
+	want := strings.Join([]string{
+		`前3项依次为5,3,2；`,
+		`...平面 BDE；`,
+		`充要条件\fillinblank{}；`,
+		`ASCII 123;`,
+		`路径 img/a:b.png;`,
+		`结论为 \[x\]:`,
+	}, "\n")
+
+	got, _ := rewriteSpecialPunctuationFile("content/2099/special.tex", input)
+	if got != want {
+		t.Fatalf("whole text context line-end punctuation = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteSpecialPunctuationOnlyLineEndInsideEnumerate(t *testing.T) {
+	input := strings.Join([]string{
+		`\begin{enumerate}`,
+		`\item 证明下列结论;`,
+		`\end{enumerate}`,
+	}, "\n")
+	want := strings.Join([]string{
+		`\begin{enumerate}`,
+		`\item 证明下列结论；`,
+		`\end{enumerate}`,
+	}, "\n")
+	got, _ := rewriteSpecialPunctuationFile("content/2099/special.tex", input)
+	if got != want {
+		t.Fatalf("enumerate line-end punctuation = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteSpecialPunctuationOnlyNumericCirclelistLineEnd(t *testing.T) {
+	input := strings.Join([]string{
+		`\begin{circlelist}`,
+		`\item 7, 34, 61, 88;`,
+		`\item 5, 9, 100, 107;`,
+		`\end{circlelist}`,
+	}, "\n")
+	want := strings.Join([]string{
+		`\begin{circlelist}`,
+		`\item 7, 34, 61, 88；`,
+		`\item 5, 9, 100, 107；`,
+		`\end{circlelist}`,
+	}, "\n")
+	got, _ := rewriteSpecialPunctuationFile("content/2099/special.tex", input)
+	if got != want {
+		t.Fatalf("numeric circlelist line-end punctuation = %q, want %q", got, want)
+	}
+}
+
+func TestSpecialPunctuationAmbiguityReport(t *testing.T) {
+	input := strings.Join([]string{
+		`坐标 \((1, 2)\)。`,
+		`区间 \([1, 2)\)。`,
+		`函数 \(f(x, y)\)。`,
+		`集合 \(\{A, B\}\)。`,
+		`数对 \(1, 2\)。`,
+		`一般 \(x, y\)。`,
+		`无空格 \(A,M\)。`,
+		`可改 \(A, M\)。`,
+		`\text{忽略 \(x, y\)}。`,
+		`% 忽略 \(x, y\)`,
+	}, "\n")
+	rows := collectSpecialPunctuationAmbiguities("content/2099/special.tex", input)
+	wantReasons := []string{"coordinate", "interval", "function", "set", "numeric_pair"}
+	if len(rows) != len(wantReasons) {
+		t.Fatalf("ambiguity rows = %#v, want %d rows", rows, len(wantReasons))
+	}
+	for i, reason := range wantReasons {
+		if rows[i].path != "content/2099/special.tex" || rows[i].line != i+1 || rows[i].reason != reason {
+			t.Fatalf("ambiguity row %d = %#v, want path/line/reason %q/%d/%q", i, rows[i], "content/2099/special.tex", i+1, reason)
+		}
+	}
+
+	reportPath := filepath.Join(t.TempDir(), "ambiguities.tsv")
+	if err := writeSpecialPunctuationReport(reportPath, rows); err != nil {
+		t.Fatal(err)
+	}
+	reportBytes, err := os.ReadFile(reportPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantReport := "content_path\tline\treason\n"
+	for i, reason := range wantReasons {
+		wantReport += "content/2099/special.tex\t" + strconv.Itoa(i+1) + "\t" + reason + "\n"
+	}
+	if string(reportBytes) != wantReport {
+		t.Fatalf("ambiguity report = %q, want %q", string(reportBytes), wantReport)
+	}
+}
+
+func TestSpecialPunctuationOnlyCLIPrintsStableCounts(t *testing.T) {
+	tmpDir := t.TempDir()
+	inputPath := filepath.Join(tmpDir, "sample.tex")
+	reportPath := filepath.Join(tmpDir, "ambiguities.tsv")
+	input := "点 \\(A, M\\) 共线。\n一般 \\(x, y\\)。\n条件一, 条件二\n"
+	if err := os.WriteFile(inputPath, []byte(input), 0644); err != nil {
+		t.Fatal(err)
+	}
+	sourcePath := "rewrite_tex_state.go"
+	if _, err := os.Stat(sourcePath); err != nil {
+		sourcePath = filepath.Join("tools", "typeset", "rewrite_tex_state.go")
+	}
+	cmd := exec.Command("go", "run", sourcePath,
+		"-root", inputPath,
+		"-special-punctuation-only",
+		"-special-punctuation-report", reportPath,
+		"-max", "0",
+	)
+	outputBytes, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("special-only CLI failed: %v\n%s", err, outputBytes)
+	}
+	output := string(outputBytes)
+	wantLines := []string{
+		"changes=3\n",
+		"inline_math_object_list=2\n",
+		"text_halfwidth_paren=0\n",
+		"text_halfwidth_comma=1\n",
+		"text_halfwidth_semicolon=0\n",
+		"text_halfwidth_colon=0\n",
+		"ambiguity_count=0\n",
+	}
+	for _, want := range wantLines {
+		if !strings.Contains(output, want) {
+			t.Fatalf("special-only CLI output missing %q:\n%s", want, output)
+		}
+	}
+	kindTotal := 0
+	for _, kind := range specialPunctuationChangeKinds {
+		kindTotal += parseSummaryCount(t, output, kind)
+	}
+	if kindTotal != parseSummaryCount(t, output, "changes") {
+		t.Fatalf("per-kind total = %d, changes = %d\n%s", kindTotal, parseSummaryCount(t, output, "changes"), output)
+	}
+	reportBytes, err := os.ReadFile(reportPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(reportBytes) != "content_path\tline\treason\n" {
+		t.Fatalf("CLI report = %q", reportBytes)
+	}
+
+	defaultCmd := exec.Command("go", "run", sourcePath, "-root", inputPath, "-max", "0")
+	defaultOutput, err := defaultCmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("default CLI failed: %v\n%s", err, defaultOutput)
+	}
+	if strings.Contains(string(defaultOutput), "inline_math_object_list=") || strings.Contains(string(defaultOutput), "ambiguity_count=") {
+		t.Fatalf("default CLI output gained special-only summary:\n%s", defaultOutput)
+	}
+}
+
+func parseSummaryCount(t *testing.T, output, key string) int {
+	t.Helper()
+	prefix := key + "="
+	for _, line := range strings.Split(output, "\n") {
+		if !strings.HasPrefix(line, prefix) {
+			continue
+		}
+		value, err := strconv.Atoi(strings.TrimPrefix(line, prefix))
+		if err != nil {
+			t.Fatalf("invalid %s summary line %q: %v", key, line, err)
+		}
+		return value
+	}
+	t.Fatalf("missing %s summary in %q", key, output)
+	return 0
+}
+
+func TestRewriteSpecialPunctuationOnlyAllChangesAtomic(t *testing.T) {
+	contentRoot := "content"
+	if _, err := os.Stat(contentRoot); err != nil {
+		contentRoot = "../../content"
+	}
+	files, err := collectRewriteFiles(contentRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range files {
+		inputBytes, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		input := string(inputBytes)
+		output, changes := rewriteSpecialPunctuationFile(path, input)
+		if (output == input) != (len(changes) == 0) {
+			t.Fatalf("%s output/change-list disagreement: changed=%t changes=%d", path, output != input, len(changes))
+		}
+		secondOutput, secondChanges := rewriteSpecialPunctuationFile(path, output)
+		if secondOutput != output || len(secondChanges) != 0 {
+			t.Fatalf("%s special punctuation rewrite is not idempotent: second changes=%d", path, len(secondChanges))
+		}
+		kindCounts := make(map[string]int)
+		for _, change := range changes {
+			kindCounts[change.kind]++
+		}
+		kindTotal := 0
+		for _, kind := range specialPunctuationChangeKinds {
+			kindTotal += kindCounts[kind]
+		}
+		if kindTotal != len(changes) || len(kindCounts) > len(specialPunctuationChangeKinds) {
+			t.Fatalf("%s per-kind total=%d, changes=%d, kinds=%#v", path, kindTotal, len(changes), kindCounts)
+		}
+		asciiCommaDelta := strings.Count(input, ",") - strings.Count(output, ",")
+		fullCommaDelta := strings.Count(output, "，") - strings.Count(input, "，")
+		if asciiCommaDelta != fullCommaDelta || asciiCommaDelta < 0 {
+			t.Fatalf("%s invalid aggregate comma delta: ascii=%d fullwidth=%d", path, asciiCommaDelta, fullCommaDelta)
+		}
+		asciiSemicolonDelta := strings.Count(input, ";") - strings.Count(output, ";")
+		fullSemicolonDelta := strings.Count(output, "；") - strings.Count(input, "；")
+		if asciiSemicolonDelta != fullSemicolonDelta || asciiSemicolonDelta < 0 {
+			t.Fatalf("%s invalid aggregate semicolon delta: ascii=%d fullwidth=%d", path, asciiSemicolonDelta, fullSemicolonDelta)
+		}
+		asciiColonDelta := strings.Count(input, ":") - strings.Count(output, ":")
+		fullColonDelta := strings.Count(output, "：") - strings.Count(input, "：")
+		if asciiColonDelta != fullColonDelta || asciiColonDelta < 0 {
+			t.Fatalf("%s invalid aggregate colon delta: ascii=%d fullwidth=%d", path, asciiColonDelta, fullColonDelta)
+		}
+		for _, change := range changes {
+			switch change.kind {
+			case "inline_math_object_list":
+				if rewriteSpecialInlineMathObjectLists(change.before) != change.after {
+					t.Fatalf("%s:%d inline-math list record contains unrelated changes", path, change.line)
+				}
+				assertSpecialInlineMathObjectListOnly(t, path, change)
+			case "text_halfwidth_paren":
+				before, after := normalizeSpecialParenPairText(change.before), normalizeSpecialParenPairText(change.after)
+				if before != after {
+					t.Fatalf("%s:%d changed non-parenthesis text", path, change.line)
+				}
+				asciiOpen := strings.Count(change.before, "(") - strings.Count(change.after, "(")
+				asciiClose := strings.Count(change.before, ")") - strings.Count(change.after, ")")
+				fullOpen := strings.Count(change.after, "（") - strings.Count(change.before, "（")
+				fullClose := strings.Count(change.after, "）") - strings.Count(change.before, "）")
+				if asciiOpen <= 0 || asciiOpen != asciiClose || asciiOpen != fullOpen || asciiOpen != fullClose {
+					t.Fatalf("%s:%d non-atomic parenthesis delta: open=%d close=%d full-open=%d full-close=%d", path, change.line, asciiOpen, asciiClose, fullOpen, fullClose)
+				}
+			case "text_halfwidth_comma":
+				assertSpecialPunctuationOnly(t, path, change, ",", "，")
+			case "text_halfwidth_semicolon":
+				assertSpecialPunctuationOnly(t, path, change, ";", "；")
+			case "text_halfwidth_colon":
+				assertSpecialPunctuationOnly(t, path, change, ":", "：")
+			default:
+				t.Fatalf("%s:%d emitted unexpected change kind %q", path, change.line, change.kind)
+			}
+		}
+	}
+}
+
+func assertSpecialInlineMathObjectListOnly(t *testing.T, path string, change rewriteChange) {
+	t.Helper()
+	asciiDelta := strings.Count(change.before, ",") - strings.Count(change.after, ",")
+	fullwidthDelta := strings.Count(change.after, "，") - strings.Count(change.before, "，")
+	openMathDelta := strings.Count(change.after, `\(`) - strings.Count(change.before, `\(`)
+	closeMathDelta := strings.Count(change.after, `\)`) - strings.Count(change.before, `\)`)
+	if asciiDelta == 0 && fullwidthDelta == 0 && openMathDelta == 0 && closeMathDelta == 0 {
+		trimmed := normalizeSpecialInlineMathSingleObjectSpaces(change.before)
+		if trimmed != change.after {
+			t.Fatalf("%s:%d inline-math single-object trim contains unrelated changes", path, change.line)
+		}
+		return
+	}
+	if asciiDelta <= 0 || asciiDelta != fullwidthDelta || asciiDelta != openMathDelta || asciiDelta != closeMathDelta {
+		t.Fatalf("%s:%d inline-math list deltas: ascii=%d fullwidth=%d open-math=%d close-math=%d",
+			path, change.line, asciiDelta, fullwidthDelta, openMathDelta, closeMathDelta)
+	}
+}
+
+func normalizeSpecialInlineMathSingleObjectSpaces(s string) string {
+	var out strings.Builder
+	for i := 0; i < len(s); {
+		start := strings.Index(s[i:], `\(`)
+		if start < 0 {
+			out.WriteString(s[i:])
+			break
+		}
+		start += i
+		out.WriteString(s[i:start])
+		relEnd := strings.Index(s[start+len(`\(`):], `\)`)
+		if relEnd < 0 {
+			out.WriteString(s[start:])
+			break
+		}
+		end := start + len(`\(`) + relEnd
+		body := s[start+len(`\(`) : end]
+		trimmed := strings.TrimSpace(body)
+		if trimmed != body && isSimpleMathObject(trimmed) {
+			out.WriteString(`\(`)
+			out.WriteString(trimmed)
+			out.WriteString(`\)`)
+		} else {
+			out.WriteString(s[start : end+len(`\)`)])
+		}
+		i = end + len(`\)`)
+	}
+	return out.String()
+}
+
+func assertSpecialPunctuationOnly(t *testing.T, path string, change rewriteChange, ascii, fullwidth string) {
+	t.Helper()
+	normalize := func(s string) string { return strings.ReplaceAll(s, fullwidth, ascii) }
+	if normalize(change.before) != normalize(change.after) {
+		t.Fatalf("%s:%d changed characters other than %q/%q", path, change.line, ascii, fullwidth)
+	}
+	asciiDelta := strings.Count(change.before, ascii) - strings.Count(change.after, ascii)
+	fullwidthDelta := strings.Count(change.after, fullwidth) - strings.Count(change.before, fullwidth)
+	if asciiDelta <= 0 || asciiDelta != fullwidthDelta {
+		t.Fatalf("%s:%d invalid %q/%q delta: ascii=%d fullwidth=%d", path, change.line, ascii, fullwidth, asciiDelta, fullwidthDelta)
+	}
+}
+
+func normalizeSpecialParenPairText(s string) string {
+	s = strings.ReplaceAll(s, "（", "(")
+	return strings.ReplaceAll(s, "）", ")")
+}
 
 func TestRomanLabelTokenOnlySkipsLabelContext(t *testing.T) {
 	tests := []struct {
@@ -602,9 +1495,45 @@ func TestRewriteFileRemovesExamOrganizationLines(t *testing.T) {
 		"\\begin{problem}\n题干.\n\\end{problem}\n"
 	got, _ := rewriteFile("content/2099/sample.tex", input)
 	want := "\\section{解答题}\n\n" +
+		"\\section{选作题}\n" +
 		"\\begin{problem}\n题干.\n\\end{problem}\n"
 	if got != want {
 		t.Fatalf("rewriteFile exam organization = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteExamOrganizationLinesPreservesStandardSpecialSections(t *testing.T) {
+	input := strings.Join([]string{
+		`\section{附加题}`,
+		`\section{选做题：选择题}`,
+		`\section{选作题：填空题}`,
+		`\section{选考题：解答题}`,
+		`\section{选答题：单选题}`,
+		`\section{参考题：多选题}`,
+	}, "\n") + "\n"
+	if got := rewriteExamOrganizationLines(input); got != input {
+		t.Fatalf("standard special sections changed: %q", got)
+	}
+}
+
+func TestRewriteExamOrganizationLinesRemovesNonstandardOrganization(t *testing.T) {
+	input := strings.Join([]string{
+		`\additionalproblemsection`,
+		`\referenceproblemsection`,
+		`\optionalproblemsection`,
+		`\section*{选作题}`,
+		`\subsection{选考题}`,
+		`\subsection*{参考题}`,
+		`\section{必考题}`,
+		`\section{选作题（10分）}`,
+		`\section{附加题：任选一题}`,
+		`请考生任选一题作答。`,
+		`三选一`,
+		`\section{解答题}`,
+	}, "\n") + "\n"
+	want := "\\section{解答题}\n"
+	if got := rewriteExamOrganizationLines(input); got != want {
+		t.Fatalf("nonstandard organization rewrite = %q, want %q", got, want)
 	}
 }
 
@@ -1308,16 +2237,23 @@ func TestRewriteQuadrantFillPosition(t *testing.T) {
 
 func TestRewriteInlineLimitUsesDisplaystyle(t *testing.T) {
 	mode := mathNone
-	got := rewriteLineOutsideMath(`计算 \(\lim_{n\to\infty}\dfrac{2n^2-3n+1}{n^2-4n+1}=\)\fillinblank{}.`, &mode, false, false)
-	want := `计算 \(\displaystyle\lim_{n\to\infty}\dfrac{2n^2-3n+1}{n^2-4n+1}=\)\fillinblank{}.`
+	got := rewriteLineOutsideMath(`计算 \(\lim\limits_{n\to\infty}\dfrac{2n^2-3n+1}{n^2-4n+1}=\)\fillinblank{}.`, &mode, false, false)
+	want := `计算 \(\displaystyle\lim\limits_{n\to\infty}\dfrac{2n^2-3n+1}{n^2-4n+1}=\)\fillinblank{}.`
 	if got != want {
 		t.Fatalf("rewriteLineOutsideMath inline lim = %q, want %q", got, want)
 	}
 
 	mode = mathNone
-	already := `若 \(\displaystyle\lim_{x\to1} f(x)=2\)，则成立.`
+	already := `若 \(\displaystyle\lim\limits_{x\to1} f(x)=2\)，则成立.`
 	if got := rewriteLineOutsideMath(already, &mode, false, false); got != already {
 		t.Fatalf("rewriteLineOutsideMath displaystyle lim changed = %q, want unchanged", got)
+	}
+
+	mode = mathNone
+	got = rewriteLineOutsideMath(`计算 \(\lim_{n\to\infty}n^{-1}=\)\fillinblank{}.`, &mode, false, false)
+	want = `计算 \(\displaystyle\lim_{n\to\infty}n^{-1}=\)\fillinblank{}.`
+	if got != want {
+		t.Fatalf("rewriteLineOutsideMath inline lim underscore = %q, want %q", got, want)
 	}
 }
 
