@@ -186,7 +186,7 @@ func scanFile(path string, hits *[]hit) error {
 			}
 		}
 		if strings.HasPrefix(trimmed, `\section{`) {
-			if name, ok := sectionName(trimmed); ok && isSpecialProblemSection(name) {
+			if name, ok := sectionName(trimmed); ok && isSpecialProblemSection(name) && !allowedSection(name) {
 				addHit(hits, "numbered_special_section", path, lineNo, trimmed)
 			}
 		}
@@ -2681,20 +2681,35 @@ func sectionName(line string) (string, bool) {
 
 func allowedSection(name string) bool {
 	switch name {
-	case "单选题", "多选题", "填空题", "解答题", "参考题", "选作题", "附加题":
+	case "单选题", "多选题", "填空题", "解答题":
 		return true
 	default:
-		return false
+		return isSpecialProblemSection(name) && isAllowedSpecialSectionName(name)
 	}
 }
 
 func isSpecialProblemSection(name string) bool {
-	switch name {
-	case "参考题", "选作题", "附加题":
-		return true
-	default:
-		return false
+	for _, base := range specialProblemSectionBases {
+		if name == base || strings.HasPrefix(name, base+"：") {
+			return true
+		}
 	}
+	return false
+}
+
+var specialProblemSectionBases = []string{"附加题", "选做题", "选作题", "选考题", "选答题", "参考题"}
+
+var specialProblemSectionSuffixes = []string{"", "：选择题", "：单选题", "：多选题", "：填空题", "：解答题"}
+
+func isAllowedSpecialSectionName(name string) bool {
+	for _, base := range specialProblemSectionBases {
+		for _, suffix := range specialProblemSectionSuffixes {
+			if name == base+suffix {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func containsExamOrganizationLine(line string) bool {
@@ -2707,20 +2722,6 @@ func containsExamOrganizationLine(line string) bool {
 		strings.HasPrefix(trimmed, `\referenceproblemsection`),
 		strings.HasPrefix(trimmed, `\optionalproblemsection`):
 		return true
-	case strings.HasPrefix(trimmed, `\section{选作题}`),
-		strings.HasPrefix(trimmed, `\section{选考题}`),
-		strings.HasPrefix(trimmed, `\section{附加题}`),
-		strings.HasPrefix(trimmed, `\section{参考题}`),
-		strings.HasPrefix(trimmed, `\section*{选作题}`),
-		strings.HasPrefix(trimmed, `\section*{选考题}`),
-		strings.HasPrefix(trimmed, `\section*{附加题}`),
-		strings.HasPrefix(trimmed, `\section*{参考题}`):
-		return true
-	case strings.HasPrefix(trimmed, `\subsection*{`) &&
-		(strings.Contains(trimmed, "必考题") || strings.Contains(trimmed, "选考题") ||
-			strings.Contains(trimmed, "选作题") || strings.Contains(trimmed, "附加题") ||
-			strings.Contains(trimmed, "参考题")):
-		return true
 	case strings.HasPrefix(trimmed, `\noindent\textbf{【选修`):
 		return true
 	case strings.Contains(trimmed, "请考生") && (strings.Contains(trimmed, "任选") || strings.Contains(trimmed, "选做")):
@@ -2731,8 +2732,47 @@ func containsExamOrganizationLine(line string) bool {
 	case isChoiceCountOrganizationLine(trimmed):
 		return true
 	default:
+		return isLegacySectionOrganizationLine(trimmed)
+	}
+}
+
+func isLegacySectionOrganizationLine(trimmed string) bool {
+	var command string
+	switch {
+	case strings.HasPrefix(trimmed, `\section{`):
+		command = `\section{`
+	case strings.HasPrefix(trimmed, `\section*{`):
+		command = `\section*{`
+	case strings.HasPrefix(trimmed, `\subsection{`):
+		command = `\subsection{`
+	case strings.HasPrefix(trimmed, `\subsection*{`):
+		command = `\subsection*{`
+	default:
 		return false
 	}
+	name, ok := sectionName(trimmed)
+	if !ok {
+		return false
+	}
+	if strings.Contains(name, "必考题") || strings.Contains(name, "必考部分") {
+		return true
+	}
+	if !containsSpecialProblemSectionLabel(name) {
+		return false
+	}
+	if command == `\section{` {
+		return !allowedSection(name)
+	}
+	return true
+}
+
+func containsSpecialProblemSectionLabel(name string) bool {
+	for _, base := range specialProblemSectionBases {
+		if strings.Contains(name, base) {
+			return true
+		}
+	}
+	return false
 }
 
 func isChoiceCountOrganizationLine(trimmed string) bool {

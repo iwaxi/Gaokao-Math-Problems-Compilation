@@ -42,6 +42,20 @@ type rewriteChange struct {
 	after  string
 }
 
+var specialPunctuationChangeKinds = []string{
+	"inline_math_object_list",
+	"text_halfwidth_paren",
+	"text_halfwidth_comma",
+	"text_halfwidth_semicolon",
+	"text_halfwidth_colon",
+}
+
+type specialPunctuationAmbiguity struct {
+	path   string
+	line   int
+	reason string
+}
+
 var shanghaiChapterRe = regexp.MustCompile(`\\chapter\{([0-9]{4})年上海卷（秋(文|理)?）\}`)
 
 var enableTitles bool
@@ -55,11 +69,14 @@ var enableFillBlanks bool
 var enableUnitSpacing bool
 var onlyOptionalLabels bool
 var onlyChineseFullStops bool
+var onlySpecialPunctuation bool
 
 func main() {
 	root := flag.String("root", "content", "content root or a single TeX file")
 	write := flag.Bool("write", false, "write changes to files")
 	optionalOnly := flag.Bool("optional-labels-only", false, "rewrite optional A/B/C/D labels or optionlist blocks into separate problems")
+	specialPunctuationOnly := flag.Bool("special-punctuation-only", false, "rewrite only deterministic special punctuation cases")
+	specialPunctuationReport := flag.String("special-punctuation-report", "", "write skipped inline-math comma ambiguities as TSV")
 	titles := flag.Bool("titles", true, "rewrite title-level normalizations")
 	labels := flag.Bool("labels", true, "rewrite subproblem labels")
 	latin := flag.Bool("latin", false, "rewrite naked Latin math tokens outside math mode")
@@ -83,6 +100,10 @@ func main() {
 	enableUnitSpacing = *unitSpacing
 	onlyOptionalLabels = *optionalOnly
 	onlyChineseFullStops = *chineseFullStopsOnly
+	onlySpecialPunctuation = *specialPunctuationOnly
+	if *specialPunctuationReport != "" && !onlySpecialPunctuation {
+		exitRewriteErr(fmt.Errorf("-special-punctuation-report requires -special-punctuation-only"))
+	}
 
 	files, err := collectRewriteFiles(*root)
 	if err != nil {
@@ -92,12 +113,16 @@ func main() {
 	backupRoot := ""
 	var changes []rewriteChange
 	var changedFiles []string
+	var ambiguities []specialPunctuationAmbiguity
 	for _, file := range files {
 		originalBytes, err := os.ReadFile(file)
 		if err != nil {
 			exitRewriteErr(err)
 		}
 		original := string(originalBytes)
+		if onlySpecialPunctuation {
+			ambiguities = append(ambiguities, collectSpecialPunctuationAmbiguities(file, original)...)
+		}
 		rewritten, fileChanges := rewriteFile(file, original)
 		if len(fileChanges) == 0 {
 			continue
@@ -117,11 +142,26 @@ func main() {
 			exitRewriteErr(err)
 		}
 	}
+	if onlySpecialPunctuation && *specialPunctuationReport != "" {
+		if err := writeSpecialPunctuationReport(*specialPunctuationReport, ambiguities); err != nil {
+			exitRewriteErr(err)
+		}
+	}
 
 	sort.Strings(changedFiles)
 	fmt.Printf("scanned_files=%d\n", len(files))
 	fmt.Printf("changed_files=%d\n", len(changedFiles))
 	fmt.Printf("changes=%d\n", len(changes))
+	if onlySpecialPunctuation {
+		kindCounts := make(map[string]int, len(specialPunctuationChangeKinds))
+		for _, change := range changes {
+			kindCounts[change.kind]++
+		}
+		for _, kind := range specialPunctuationChangeKinds {
+			fmt.Printf("%s=%d\n", kind, kindCounts[kind])
+		}
+		fmt.Printf("ambiguity_count=%d\n", len(ambiguities))
+	}
 	if *write && backupRoot != "" {
 		fmt.Printf("backup_root=%s\n", backupRoot)
 	}
@@ -164,6 +204,9 @@ func collectRewriteFiles(root string) ([]string, error) {
 }
 
 func rewriteFile(path string, input string) (string, []rewriteChange) {
+	if onlySpecialPunctuation {
+		return rewriteSpecialPunctuationFile(path, input)
+	}
 	if onlyOptionalLabels {
 		var changes []rewriteChange
 		rewritten := recordRewriteStage(path, input, rewriteOptionalLabelBlocks, "optional_label_block", "optional A/B/C/D labels", "separate problems", &changes)
@@ -295,6 +338,1105 @@ func rewriteFile(path string, input string) (string, []rewriteChange) {
 	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteExamOrganizationLines, "exam_organization_line", "exam organization line", "removed exam organization line", &changes)
 	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteEnvironmentSpacing, "environment_spacing", "adjacent environments", "blank line between environments", &changes)
 	return rewrittenOutput, changes
+}
+
+// rewriteSpecialPunctuationFile is the isolated deterministic pass used by
+// -special-punctuation-only. It intentionally does not call any default
+// rewrite stage; only the explicitly safe change kinds are recorded.
+func rewriteSpecialPunctuationFile(path, input string) (string, []rewriteChange) {
+	listRewritten := rewriteSpecialInlineMathObjectLists(input)
+	textRewritten := rewriteSpecialTextParentheses(listRewritten)
+	commaRewritten := rewriteSpecialTextPunctuation(textRewritten, ',', '，')
+	semicolonRewritten := rewriteSpecialTextPunctuation(commaRewritten, ';', '；')
+	colonRewritten := rewriteSpecialTextPunctuation(semicolonRewritten, ':', '：')
+	changes := make([]rewriteChange, 0)
+	changes = appendSpecialPunctuationLineChanges(changes, path, input, listRewritten, "inline_math_object_list")
+	changes = appendSpecialPunctuationLineChanges(changes, path, listRewritten, textRewritten, "text_halfwidth_paren")
+	changes = appendSpecialPunctuationLineChanges(changes, path, textRewritten, commaRewritten, "text_halfwidth_comma")
+	changes = appendSpecialPunctuationLineChanges(changes, path, commaRewritten, semicolonRewritten, "text_halfwidth_semicolon")
+	changes = appendSpecialPunctuationLineChanges(changes, path, semicolonRewritten, colonRewritten, "text_halfwidth_colon")
+	return colonRewritten, changes
+}
+
+func collectSpecialPunctuationAmbiguities(path, input string) []specialPunctuationAmbiguity {
+	lines := strings.SplitAfter(input, "\n")
+	rows := make([]specialPunctuationAmbiguity, 0)
+	mode := mathNone
+	commandState := specialCommandGroupState{}
+	for lineIndex, lineWithNL := range lines {
+		line, _ := splitRewriteLineEnding(lineWithNL)
+		code, _ := splitAtComment(line)
+		for i := 0; i < len(code); {
+			if commandState.pending {
+				next, handled := consumePendingSpecialCommandArgument(code[i:], &commandState)
+				if handled {
+					i += next
+					if i >= len(code) {
+						break
+					}
+					continue
+				}
+			}
+			if commandState.active() {
+				next, ok := consumeSpecialCommandGroup(code, i, &commandState)
+				i = next
+				if !ok {
+					break
+				}
+				commandState.stack = commandState.stack[:0]
+				i += consumeSpecialCommandArguments(code[i:], &commandState)
+				continue
+			}
+			if mode != mathNone {
+				next, ok := findMathEnd(code[i:], mode)
+				if !ok {
+					break
+				}
+				i += next
+				mode = mathNone
+				continue
+			}
+			if strings.HasPrefix(code[i:], `\(`) {
+				closeOffset := strings.Index(code[i+len(`\(`):], `\)`)
+				if closeOffset < 0 {
+					mode = mathInlineParen
+					break
+				}
+				bodyStart := i + len(`\(`)
+				bodyEnd := bodyStart + closeOffset
+				body := code[bodyStart:bodyEnd]
+				if strings.Contains(body, ",") {
+					if _, rewritten := rewriteSimpleMathObjectListBody(body); !rewritten {
+						rows = append(rows, specialPunctuationAmbiguity{
+							path:   path,
+							line:   lineIndex + 1,
+							reason: classifySpecialPunctuationAmbiguity(body),
+						})
+					}
+				}
+				i = bodyEnd + len(`\)`)
+				continue
+			}
+			if code[i] == '\\' {
+				if next, math, openingLen := findMathStart(code[i:]); next == 0 && openingLen > 0 {
+					i += openingLen
+					mode = math
+					continue
+				}
+				i += consumeSpecialCommandInvocation(code[i:], &commandState)
+				continue
+			}
+			if code[i] == '$' {
+				if strings.HasPrefix(code[i:], "$$") {
+					i += 2
+					mode = mathDoubleDollar
+				} else {
+					i++
+					mode = mathDollar
+				}
+				continue
+			}
+			_, size := utf8.DecodeRuneInString(code[i:])
+			i += size
+		}
+	}
+	return rows
+}
+
+func writeSpecialPunctuationReport(path string, rows []specialPunctuationAmbiguity) error {
+	sortedRows := append([]specialPunctuationAmbiguity(nil), rows...)
+	sort.SliceStable(sortedRows, func(i, j int) bool {
+		if sortedRows[i].path != sortedRows[j].path {
+			return sortedRows[i].path < sortedRows[j].path
+		}
+		if sortedRows[i].line != sortedRows[j].line {
+			return sortedRows[i].line < sortedRows[j].line
+		}
+		return sortedRows[i].reason < sortedRows[j].reason
+	})
+	var report strings.Builder
+	report.WriteString("content_path\tline\treason\n")
+	for _, row := range sortedRows {
+		report.WriteString(row.path)
+		report.WriteByte('\t')
+		report.WriteString(strconv.Itoa(row.line))
+		report.WriteByte('\t')
+		report.WriteString(row.reason)
+		report.WriteByte('\n')
+	}
+	dir := filepath.Dir(path)
+	if dir != "." {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			return err
+		}
+	}
+	return os.WriteFile(path, []byte(report.String()), 0644)
+}
+
+var (
+	specialCoordinateAmbiguityRe = regexp.MustCompile(`^\(\s*[+-]?(?:\d+(?:\.\d+)?|\.\d+)\s*,\s*[+-]?(?:\d+(?:\.\d+)?|\.\d+)\s*\)$`)
+	specialIntervalAmbiguityRe   = regexp.MustCompile(`^[\[(]\s*[+-]?(?:\d+(?:\.\d+)?|\.\d+)\s*,\s*[+-]?(?:\d+(?:\.\d+)?|\.\d+)\s*[\])]$`)
+	specialFunctionAmbiguityRe   = regexp.MustCompile(`(?:[[:alpha:]]|\\[[:alpha:]]+)\s*\([^)]*,[^)]*\)`)
+	specialNumericPairRe         = regexp.MustCompile(`^[+-]?(?:\d+(?:\.\d+)?|\.\d+)\s*,\s*[+-]?(?:\d+(?:\.\d+)?|\.\d+)$`)
+	specialCommaSpaceRe          = regexp.MustCompile(`,[ \t]+`)
+)
+
+func classifySpecialPunctuationAmbiguity(body string) string {
+	trimmed := strings.TrimSpace(body)
+	if specialThousandsNumberRe.MatchString(trimmed) {
+		return "numeric_thousands"
+	}
+	if specialCoordinateAmbiguityRe.MatchString(trimmed) {
+		return "coordinate"
+	}
+	if specialIntervalAmbiguityRe.MatchString(trimmed) {
+		return "interval"
+	}
+	if specialFunctionAmbiguityRe.MatchString(trimmed) {
+		return "function"
+	}
+	if strings.Contains(trimmed, `\{`) && strings.Contains(trimmed, `\}`) ||
+		strings.HasPrefix(trimmed, "{") && strings.HasSuffix(trimmed, "}") {
+		return "set"
+	}
+	if specialNumericPairRe.MatchString(trimmed) {
+		return "numeric_pair"
+	}
+	if !specialCommaSpaceRe.MatchString(body) {
+		return "no_comma_space"
+	}
+	return "general_math"
+}
+
+func rewriteSpecialInlineMathObjectLists(input string) string {
+	lines := strings.SplitAfter(input, "\n")
+	var out strings.Builder
+	mode := mathNone
+	commandState := specialCommandGroupState{}
+	for _, lineWithNL := range lines {
+		line, suffix := splitRewriteLineEnding(lineWithNL)
+		code, comment := splitAtComment(line)
+		out.WriteString(rewriteSpecialInlineMathObjectListLine(code, &mode, &commandState))
+		out.WriteString(comment)
+		out.WriteString(suffix)
+	}
+	return out.String()
+}
+
+func rewriteSpecialInlineMathObjectListLine(code string, mode *mathMode, commandState *specialCommandGroupState) string {
+	var out strings.Builder
+	for i := 0; i < len(code); {
+		if commandState.pending {
+			next, handled := consumePendingSpecialCommandArgument(code[i:], commandState)
+			if handled {
+				out.WriteString(code[i : i+next])
+				i += next
+				if i >= len(code) {
+					return out.String()
+				}
+				continue
+			}
+		}
+		if commandState.active() {
+			next, ok := consumeSpecialCommandGroup(code, i, commandState)
+			out.WriteString(code[i:next])
+			i = next
+			if !ok {
+				return out.String()
+			}
+			commandState.stack = commandState.stack[:0]
+			next += consumeSpecialCommandArguments(code[next:], commandState)
+			if next > i {
+				out.WriteString(code[i:next])
+				i = next
+			}
+			continue
+		}
+		if *mode != mathNone {
+			next, ok := findMathEnd(code[i:], *mode)
+			if !ok {
+				out.WriteString(code[i:])
+				return out.String()
+			}
+			out.WriteString(code[i : i+next])
+			i += next
+			*mode = mathNone
+			continue
+		}
+		if strings.HasPrefix(code[i:], `\(`) {
+			closeOffset := strings.Index(code[i+len(`\(`):], `\)`)
+			if closeOffset < 0 {
+				out.WriteString(code[i:])
+				*mode = mathInlineParen
+				return out.String()
+			}
+			bodyStart := i + len(`\(`)
+			bodyEnd := bodyStart + closeOffset
+			body := code[bodyStart:bodyEnd]
+			if rewritten, ok := rewriteSimpleMathObjectListBody(body); ok {
+				out.WriteString(rewritten)
+			} else {
+				out.WriteString(code[i : bodyEnd+len(`\)`)])
+			}
+			i = bodyEnd + len(`\)`)
+			continue
+		}
+		if code[i] == '\\' {
+			if next, math, openingLen := findMathStart(code[i:]); next == 0 && openingLen > 0 {
+				out.WriteString(code[i : i+openingLen])
+				i += openingLen
+				*mode = math
+				continue
+			}
+			size := consumeSpecialCommandInvocation(code[i:], commandState)
+			out.WriteString(code[i : i+size])
+			i += size
+			continue
+		}
+		if code[i] == '$' {
+			if strings.HasPrefix(code[i:], "$$") {
+				out.WriteString("$$")
+				i += 2
+				*mode = mathDoubleDollar
+			} else {
+				out.WriteByte('$')
+				i++
+				*mode = mathDollar
+			}
+			continue
+		}
+		_, size := utf8.DecodeRuneInString(code[i:])
+		out.WriteString(code[i : i+size])
+		i += size
+	}
+	return out.String()
+}
+
+func rewriteSimpleMathObjectListBody(body string) (string, bool) {
+	parts, hasTopLevelComma, safe := splitTopLevelMathCommaParts(body)
+	if !hasTopLevelComma {
+		trimmed := strings.TrimSpace(body)
+		if trimmed == body || !isSimpleMathObject(trimmed) {
+			return "", false
+		}
+		return `\(` + trimmed + `\)`, true
+	}
+	if !safe {
+		return "", false
+	}
+	return `\(` + strings.Join(parts, `\)，\(`) + `\)`, true
+}
+
+// splitTopLevelMathCommaParts finds commas that separate top-level math
+// objects. Delimiters and TeX environments protect commas in coordinates,
+// function arguments, sets, matrices, and command arguments.
+func splitTopLevelMathCommaParts(body string) ([]string, bool, bool) {
+	parts := make([]string, 0)
+	start := 0
+	stack := make([]byte, 0, 8)
+	envStack := make([]string, 0, 2)
+	hasTopLevelComma := false
+	for i := 0; i < len(body); {
+		if body[i] == '\\' {
+			if token, open, close, size := namedMathDelimiter(body[i:]); size > 0 {
+				if open && close {
+					if len(stack) > 0 && stack[len(stack)-1] == token {
+						stack = stack[:len(stack)-1]
+					} else {
+						stack = append(stack, token)
+					}
+				} else if open {
+					stack = append(stack, token)
+				} else if close {
+					if len(stack) == 0 || stack[len(stack)-1] != token {
+						return nil, hasTopLevelComma, false
+					}
+					stack = stack[:len(stack)-1]
+				}
+				i += size
+				continue
+			}
+			if strings.HasPrefix(body[i:], `\begin{`) || strings.HasPrefix(body[i:], `\end{`) {
+				isBegin := strings.HasPrefix(body[i:], `\begin{`)
+				nameStart := i + len(`\begin{`)
+				if !isBegin {
+					nameStart = i + len(`\end{`)
+				}
+				nameEnd := strings.IndexByte(body[nameStart:], '}')
+				if nameEnd < 0 {
+					return nil, strings.Contains(body[i:], ","), false
+				}
+				nameEnd += nameStart
+				name := body[nameStart:nameEnd]
+				if isBegin {
+					envStack = append(envStack, name)
+				} else if len(envStack) == 0 || envStack[len(envStack)-1] != name {
+					return nil, strings.Contains(body[i:], ","), false
+				} else {
+					envStack = envStack[:len(envStack)-1]
+				}
+				i = nameEnd + 1
+				continue
+			}
+			if i+1 < len(body) {
+				switch body[i+1] {
+				case '{', '[', '(':
+					stack = append(stack, matchingMathDelimiter(body[i+1]))
+					i += 2
+					continue
+				case '}', ']', ')':
+					if len(stack) == 0 || stack[len(stack)-1] != body[i+1] {
+						return nil, hasTopLevelComma, false
+					}
+					stack = stack[:len(stack)-1]
+					i += 2
+					continue
+				}
+			}
+			size := texCommandSize(body[i:])
+			if size > 0 {
+				i += size
+				continue
+			}
+		}
+		switch body[i] {
+		case '{', '[', '(':
+			stack = append(stack, matchingMathDelimiter(body[i]))
+		case '}', ']', ')':
+			if len(stack) == 0 || stack[len(stack)-1] != body[i] {
+				return nil, hasTopLevelComma, false
+			}
+			stack = stack[:len(stack)-1]
+		case ',':
+			if len(stack) == 0 && len(envStack) == 0 {
+				hasTopLevelComma = true
+				parts = append(parts, strings.TrimSpace(body[start:i]))
+				start = i + 1
+			}
+		}
+		i++
+	}
+	if len(stack) != 0 || len(envStack) != 0 {
+		return nil, hasTopLevelComma, false
+	}
+	if !hasTopLevelComma {
+		return nil, false, true
+	}
+	parts = append(parts, strings.TrimSpace(body[start:]))
+	for _, part := range parts {
+		if part == "" {
+			return nil, true, false
+		}
+	}
+	if specialThousandsNumberRe.MatchString(strings.TrimSpace(body)) ||
+		(len(parts) == 2 && specialNumericPairRe.MatchString(strings.Join(parts, ","))) {
+		return nil, true, false
+	}
+	return parts, true, true
+}
+
+func namedMathDelimiter(s string) (token byte, open, close bool, size int) {
+	if strings.HasPrefix(s, `\|`) {
+		return 9, true, true, 2
+	}
+	size = texCommandSize(s)
+	if size == 0 {
+		return 0, false, false, 0
+	}
+	name := strings.TrimPrefix(s[:size], `\`)
+	for _, pair := range []struct {
+		left, right string
+		token       byte
+	}{
+		{"langle", "rangle", 1}, {"lbrace", "rbrace", 2}, {"lbrack", "rbrack", 3},
+		{"lparen", "rparen", 4}, {"lfloor", "rfloor", 5}, {"lceil", "rceil", 6},
+		{"lvert", "rvert", 7}, {"lVert", "rVert", 8},
+	} {
+		if name == pair.left {
+			return pair.token, true, false, size
+		}
+		if name == pair.right {
+			return pair.token, false, true, size
+		}
+	}
+	if name == "vert" {
+		return 7, true, true, size
+	}
+	if name == "Vert" {
+		return 8, true, true, size
+	}
+	return 0, false, false, 0
+}
+
+func matchingMathDelimiter(open byte) byte {
+	switch open {
+	case '{':
+		return '}'
+	case '[':
+		return ']'
+	default:
+		return ')'
+	}
+}
+
+var simpleMathObjectRe = regexp.MustCompile(`^[A-Z](?:_(?:[0-9]+|\{[0-9]+\}))?'*(?:[A-Z](?:_(?:[0-9]+|\{[0-9]+\}))?'*)*$`)
+
+var specialThousandsNumberRe = regexp.MustCompile(`^[+-]?\d{1,3}(?:,\d{3})+$`)
+
+func isSimpleMathObject(s string) bool {
+	return simpleMathObjectRe.MatchString(s)
+}
+
+func appendSpecialPunctuationLineChanges(changes []rewriteChange, path, before, after, kind string) []rewriteChange {
+	beforeLines := strings.SplitAfter(before, "\n")
+	afterLines := strings.SplitAfter(after, "\n")
+	for i := 0; i < len(beforeLines) && i < len(afterLines); i++ {
+		if beforeLines[i] == afterLines[i] {
+			continue
+		}
+		beforeLine, _ := splitRewriteLineEnding(beforeLines[i])
+		afterLine, _ := splitRewriteLineEnding(afterLines[i])
+		changes = append(changes, rewriteChange{
+			kind:   kind,
+			path:   path,
+			line:   i + 1,
+			before: beforeLine,
+			after:  afterLine,
+		})
+	}
+	return changes
+}
+
+// rewriteSpecialTextParentheses converts only same-line, complete text pairs
+// whose visible body contains Han text. Math spans, comments, and command
+// arguments are copied byte-for-byte.
+func rewriteSpecialTextParentheses(input string) string {
+	lines := strings.SplitAfter(input, "\n")
+	var out strings.Builder
+	mode := mathNone
+	commandState := specialCommandGroupState{}
+	for _, lineWithNL := range lines {
+		line, suffix := splitRewriteLineEnding(lineWithNL)
+		code, comment := splitAtComment(line)
+		out.WriteString(rewriteSpecialTextLine(code, &mode, &commandState))
+		out.WriteString(comment)
+		out.WriteString(suffix)
+	}
+	return out.String()
+}
+
+type specialTextParenFrame struct {
+	open       int
+	visibleHan bool
+	protected  bool
+}
+
+func rewriteSpecialTextLine(code string, mode *mathMode, commandState *specialCommandGroupState) string {
+	frames := make([]specialTextParenFrame, 0)
+	replace := make(map[int]bool)
+	for i := 0; i < len(code); {
+		if commandState.pending {
+			next, handled := consumePendingSpecialCommandArgument(code[i:], commandState)
+			if handled {
+				i += next
+				if i >= len(code) {
+					break
+				}
+				continue
+			}
+		}
+		if commandState.active() {
+			next, ok := consumeSpecialCommandGroup(code, i, commandState)
+			i = next
+			if !ok {
+				break
+			}
+			commandState.stack = commandState.stack[:0]
+			next += consumeSpecialCommandArguments(code[next:], commandState)
+			if next > i {
+				i = next
+			}
+			continue
+		}
+		if *mode != mathNone {
+			next, ok := findMathEnd(code[i:], *mode)
+			if !ok {
+				break
+			}
+			i += next
+			*mode = mathNone
+			continue
+		}
+
+		if code[i] == '\\' {
+			if next, math, openingLen := findMathStart(code[i:]); next == 0 && openingLen > 0 {
+				i += openingLen
+				*mode = math
+				continue
+			}
+			end := consumeSpecialCommandInvocation(code[i:], commandState)
+			i += end
+			continue
+		}
+		if code[i] == '$' {
+			if strings.HasPrefix(code[i:], "$$") {
+				i += 2
+				*mode = mathDoubleDollar
+			} else {
+				i++
+				*mode = mathDollar
+			}
+			continue
+		}
+
+		r, size := utf8.DecodeRuneInString(code[i:])
+		if r == '(' {
+			frames = append(frames, specialTextParenFrame{
+				open:      i,
+				protected: specialInlineFormulaTailAt(code, i) || specialBarePathAt(code, i),
+			})
+			i += size
+			continue
+		}
+		if r == ')' {
+			if len(frames) > 0 {
+				frame := frames[len(frames)-1]
+				frames = frames[:len(frames)-1]
+				if frame.visibleHan && !frame.protected {
+					replace[frame.open] = true
+					replace[i] = true
+				}
+			}
+			i += size
+			continue
+		}
+		if unicode.In(r, unicode.Han) {
+			for j := range frames {
+				frames[j].visibleHan = true
+			}
+		}
+		i += size
+	}
+	if len(replace) == 0 {
+		return code
+	}
+	var out strings.Builder
+	for i := 0; i < len(code); {
+		r, size := utf8.DecodeRuneInString(code[i:])
+		if replace[i] {
+			if r == '(' {
+				out.WriteRune('（')
+			} else {
+				out.WriteRune('）')
+			}
+		} else {
+			out.WriteString(code[i : i+size])
+		}
+		i += size
+	}
+	return out.String()
+}
+
+func rewriteSpecialTextPunctuation(input string, target byte, replacement rune) string {
+	lines := strings.SplitAfter(input, "\n")
+	var out strings.Builder
+	mode := mathNone
+	commandState := specialCommandGroupState{}
+	for _, lineWithNL := range lines {
+		line, suffix := splitRewriteLineEnding(lineWithNL)
+		code, comment := splitAtComment(line)
+		allowLineEndMathSeparator := comment == ""
+		out.WriteString(rewriteSpecialTextPunctuationLine(code, &mode, &commandState, target, replacement, allowLineEndMathSeparator))
+		out.WriteString(comment)
+		out.WriteString(suffix)
+	}
+	return out.String()
+}
+
+func rewriteSpecialTextPunctuationLine(code string, mode *mathMode, commandState *specialCommandGroupState, target byte, replacement rune, allowLineEndMathSeparator bool) string {
+	replace := make(map[int]bool)
+	numericListCommas := map[int]bool(nil)
+	if target == ',' {
+		numericListCommas = specialNumericTextListCommaPositions(code)
+	}
+	for i := 0; i < len(code); {
+		if commandState.pending {
+			next, handled := consumePendingSpecialCommandArgument(code[i:], commandState)
+			if handled {
+				i += next
+				if i >= len(code) {
+					break
+				}
+				continue
+			}
+		}
+		if commandState.active() {
+			next, ok := consumeSpecialCommandGroup(code, i, commandState)
+			i = next
+			if !ok {
+				break
+			}
+			commandState.stack = commandState.stack[:0]
+			i += consumeSpecialCommandArguments(code[i:], commandState)
+			continue
+		}
+		if *mode != mathNone {
+			next, ok := findMathEnd(code[i:], *mode)
+			if !ok {
+				break
+			}
+			i += next
+			*mode = mathNone
+			continue
+		}
+		if code[i] == '\\' {
+			if next, math, openingLen := findMathStart(code[i:]); next == 0 && openingLen > 0 {
+				i += openingLen
+				*mode = math
+				continue
+			}
+			i += consumeSpecialCommandInvocation(code[i:], commandState)
+			continue
+		}
+		if code[i] == '$' {
+			if strings.HasPrefix(code[i:], "$$") {
+				i += 2
+				*mode = mathDoubleDollar
+			} else {
+				i++
+				*mode = mathDollar
+			}
+			continue
+		}
+		if code[i] == target && (numericListCommas[i] ||
+			shouldRewriteSpecialTextPunctuation(code, i, target, allowLineEndMathSeparator)) {
+			replace[i] = true
+		}
+		_, size := utf8.DecodeRuneInString(code[i:])
+		i += size
+	}
+	if len(replace) == 0 {
+		return code
+	}
+	var out strings.Builder
+	for i := 0; i < len(code); {
+		if replace[i] {
+			out.WriteRune(replacement)
+			i++
+			continue
+		}
+		_, size := utf8.DecodeRuneInString(code[i:])
+		out.WriteString(code[i : i+size])
+		i += size
+	}
+	return out.String()
+}
+
+func shouldRewriteSpecialTextPunctuation(code string, pos int, target byte, allowLineEndMathSeparator bool) bool {
+	if specialBarePathAt(code, pos) {
+		return false
+	}
+	left := strings.TrimRightFunc(code[:pos], unicode.IsSpace)
+	right := strings.TrimLeftFunc(code[pos+1:], unicode.IsSpace)
+	if left == "" {
+		return false
+	}
+	leftMath := strings.HasSuffix(left, `\)`)
+	leftRune, _ := utf8.DecodeLastRuneInString(left)
+	leftChinese := unicode.In(leftRune, unicode.Han) || isCJKPunctuation(leftRune)
+	if right == "" {
+		return allowLineEndMathSeparator && (leftMath || (!specialDisplayMathTail(left) && (leftChinese || specialTextContextBefore(left) || specialNumericItemLineEndContext(code, pos))))
+	}
+	rightMath := strings.HasPrefix(right, `\(`)
+	rightRune, _ := utf8.DecodeRuneInString(right)
+	rightChinese := unicode.In(rightRune, unicode.Han) || isCJKPunctuation(rightRune)
+	if leftMath && rightMath {
+		return true
+	}
+	if (leftMath && rightChinese) || (rightMath && leftChinese) || (leftChinese && rightChinese) {
+		return true
+	}
+	if leftChinese && specialASCIIProseAtomRight(code, pos) {
+		return true
+	}
+	return rightChinese && specialASCIIProseAtomLeft(code, pos)
+}
+
+func specialNumericItemLineEndContext(code string, pos int) bool {
+	prefix := strings.TrimSpace(code[:pos])
+	if !strings.HasPrefix(prefix, `\item`) {
+		return false
+	}
+	body := strings.TrimSpace(strings.TrimPrefix(prefix, `\item`))
+	return specialNumericTextListRe.MatchString(body)
+}
+
+func specialTextContextBefore(s string) bool {
+	for _, r := range s {
+		if unicode.In(r, unicode.Han) || isCJKPunctuation(r) {
+			return true
+		}
+	}
+	return false
+}
+
+func specialDisplayMathTail(s string) bool {
+	return strings.HasSuffix(s, `\]`) || strings.HasSuffix(s, `$$`)
+}
+
+var specialNumericTextListRe = regexp.MustCompile(`[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:,[ \t]+[+-]?(?:\d+(?:\.\d+)?|\.\d+)){2,}`)
+
+func specialNumericTextListCommaPositions(code string) map[int]bool {
+	positions := make(map[int]bool)
+	for _, match := range specialNumericTextListRe.FindAllStringIndex(code, -1) {
+		if !specialNumericTextListHasChineseContext(code, match[0], match[1]) ||
+			specialNumericTextListHasProtectedFrame(code, match[0], match[1]) {
+			continue
+		}
+		for i := match[0]; i < match[1]; i++ {
+			if code[i] == ',' {
+				positions[i] = true
+			}
+		}
+	}
+	return positions
+}
+
+func specialNumericTextListHasChineseContext(code string, start, end int) bool {
+	for _, r := range code[:start] + code[end:] {
+		if unicode.In(r, unicode.Han) {
+			return true
+		}
+	}
+	return false
+}
+
+func specialNumericTextListHasProtectedFrame(code string, start, end int) bool {
+	left := strings.TrimRightFunc(code[:start], unicode.IsSpace)
+	right := strings.TrimLeftFunc(code[end:], unicode.IsSpace)
+	if left != "" {
+		r, _ := utf8.DecodeLastRuneInString(left)
+		if r == ',' || strings.ContainsRune("([{（［｛", r) {
+			return true
+		}
+	}
+	if right != "" {
+		r, _ := utf8.DecodeRuneInString(right)
+		if r == ',' || strings.ContainsRune(")]}）］｝", r) {
+			return true
+		}
+	}
+	tokenStart := start
+	for tokenStart > 0 {
+		r, size := utf8.DecodeLastRuneInString(code[:tokenStart])
+		if unicode.IsSpace(r) {
+			break
+		}
+		tokenStart -= size
+	}
+	prefixToken := strings.ToLower(code[tokenStart:start])
+	return strings.Contains(prefixToken, "/") || strings.Contains(prefixToken, `\jobname`)
+}
+
+func specialInlineFormulaTailAt(code string, pos int) bool {
+	left := strings.TrimRightFunc(code[:pos], unicode.IsSpace)
+	return strings.HasSuffix(left, `\)`)
+}
+
+func specialASCIIProseAtomLeft(code string, pos int) bool {
+	left := strings.TrimRightFunc(code[:pos], unicode.IsSpace)
+	if left == "" {
+		return false
+	}
+	end := len(left)
+	start := end
+	for start > 0 {
+		r, size := utf8.DecodeLastRuneInString(left[:start])
+		if !isASCIIAlphaRune(r) {
+			break
+		}
+		start -= size
+	}
+	if start == end {
+		return false
+	}
+	return specialASCIIProseBoundaryBefore(left, start)
+}
+
+func specialASCIIProseAtomRight(code string, pos int) bool {
+	right := strings.TrimLeftFunc(code[pos+1:], unicode.IsSpace)
+	if right == "" {
+		return false
+	}
+	end := 0
+	for end < len(right) {
+		r, size := utf8.DecodeRuneInString(right[end:])
+		if !isASCIIAlphaRune(r) {
+			break
+		}
+		end += size
+	}
+	if end == 0 {
+		return false
+	}
+	return specialASCIIProseBoundaryAfter(right, end)
+}
+
+func isASCIIAlphaRune(r rune) bool {
+	return (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z')
+}
+
+func specialASCIIProseBoundaryBefore(s string, pos int) bool {
+	if pos == 0 {
+		return true
+	}
+	r, _ := utf8.DecodeLastRuneInString(s[:pos])
+	return unicode.IsSpace(r) || unicode.In(r, unicode.Han) || isCJKPunctuation(r)
+}
+
+func specialASCIIProseBoundaryAfter(s string, pos int) bool {
+	if pos == len(s) {
+		return true
+	}
+	r, _ := utf8.DecodeRuneInString(s[pos:])
+	return unicode.IsSpace(r) || unicode.In(r, unicode.Han) || isCJKPunctuation(r)
+}
+
+func specialBarePathAt(code string, pos int) bool {
+	start := pos
+	for start > 0 {
+		r, size := utf8.DecodeLastRuneInString(code[:start])
+		if unicode.IsSpace(r) {
+			break
+		}
+		start -= size
+	}
+	end := pos
+	for end < len(code) {
+		r, size := utf8.DecodeRuneInString(code[end:])
+		if unicode.IsSpace(r) {
+			break
+		}
+		end += size
+	}
+	token := strings.ToLower(code[start:end])
+	if strings.Contains(token, "/") || strings.Contains(token, `\jobname`) {
+		return true
+	}
+	for _, extension := range []string{".tex", ".png", ".jpg", ".jpeg", ".pdf", ".svg", ".eps"} {
+		if strings.Contains(token, extension) {
+			return true
+		}
+	}
+	return false
+}
+
+type specialCommandGroupState struct {
+	stack        []byte
+	pending      bool
+	allowPending bool
+}
+
+func (s *specialCommandGroupState) active() bool {
+	return len(s.stack) > 0
+}
+
+func specialCommandAllowsPending(name string) bool {
+	switch name {
+	case "item", "clearpage", "newpage", "centering", "smallskip", "medskip", "bigskip", "noindent", "linebreak", "break", "hfill", "vfill", "par":
+		return false
+	default:
+		return true
+	}
+}
+
+func consumePendingSpecialCommandArgument(code string, state *specialCommandGroupState) (int, bool) {
+	if !state.pending {
+		return 0, false
+	}
+	start := 0
+	for start < len(code) && (code[start] == ' ' || code[start] == '\t') {
+		start++
+	}
+	if start == len(code) {
+		return len(code), true
+	}
+	if code[start] != '[' && code[start] != '{' {
+		state.pending = false
+		state.allowPending = false
+		return 0, false
+	}
+	state.pending = false
+	next := start + consumeSpecialCommandArguments(code[start:], state)
+	state.allowPending = false
+	return next, true
+}
+
+func specialCommandGroupClose(open byte) byte {
+	if open == '[' {
+		return ']'
+	}
+	return '}'
+}
+
+// consumeSpecialCommandGroup scans a command argument, preserving nested
+// groups and carrying an unfinished group across source lines.
+func consumeSpecialCommandGroup(code string, start int, state *specialCommandGroupState) (int, bool) {
+	for i := start; i < len(code); {
+		if code[i] == '%' && !isEscaped(code, i) {
+			return len(code), false
+		}
+		if code[i] == '\\' {
+			size := texCommandSize(code[i:])
+			if size > 0 {
+				i += size
+				continue
+			}
+		}
+		switch code[i] {
+		case '{':
+			state.stack = append(state.stack, specialCommandGroupClose(code[i]))
+		case '[':
+			// Square brackets inside a brace argument are ordinary math/text
+			// characters (for example \left[...\right)); only track nested
+			// brackets while already inside an optional [] argument.
+			if len(state.stack) > 0 && state.stack[len(state.stack)-1] == ']' {
+				state.stack = append(state.stack, ']')
+			}
+		case '}', ']':
+			if len(state.stack) > 0 && code[i] == state.stack[len(state.stack)-1] {
+				state.stack = state.stack[:len(state.stack)-1]
+				if len(state.stack) == 0 {
+					return i + 1, true
+				}
+			}
+		}
+		i++
+	}
+	return len(code), false
+}
+
+// consumeSpecialCommandArguments consumes optional and required command
+// arguments. If an argument spans lines, state.stack remains active so the
+// caller can protect continuation lines until the matching close delimiter.
+func consumeSpecialCommandArguments(code string, state *specialCommandGroupState) int {
+	for i := 0; i < len(code); {
+		groupStart := i
+		for groupStart < len(code) && (code[groupStart] == ' ' || code[groupStart] == '\t') {
+			groupStart++
+		}
+		if groupStart >= len(code) {
+			return groupStart
+		}
+		if code[groupStart] != '[' && code[groupStart] != '{' {
+			return groupStart
+		}
+		state.stack = append(state.stack, specialCommandGroupClose(code[groupStart]))
+		next, ok := consumeSpecialCommandGroup(code, groupStart+1, state)
+		if !ok {
+			return len(code)
+		}
+		state.stack = state.stack[:0]
+		i = next
+	}
+	return len(code)
+}
+
+func consumeSpecialCommandInvocation(code string, state *specialCommandGroupState) int {
+	end := texCommandSize(code)
+	if end <= 0 {
+		return 1
+	}
+	if end == len(`\verb`) && strings.HasPrefix(code, `\verb`) {
+		return skipSpecialCommandInvocation(code)
+	}
+	commandName := strings.TrimPrefix(code[:end], `\`)
+	state.allowPending = specialCommandAllowsPending(commandName)
+	state.pending = false
+	if end < len(code) && code[end] == '*' {
+		end++
+	}
+	consumed := consumeSpecialCommandArguments(code[end:], state)
+	next := end + consumed
+	if !state.active() && state.allowPending && strings.TrimSpace(code[next:]) == "" {
+		state.pending = true
+	}
+	return next
+}
+
+func skipSpecialCommandInvocation(s string) int {
+	end := texCommandSize(s)
+	if end <= 0 {
+		return 1
+	}
+	if end == len(`\verb`) && strings.HasPrefix(s, `\verb`) {
+		verbEnd := end
+		if verbEnd < len(s) && s[verbEnd] == '*' {
+			verbEnd++
+		}
+		if verbEnd >= len(s) || unicode.IsSpace(rune(s[verbEnd])) {
+			return len(s)
+		}
+		delimiter := s[verbEnd]
+		if closePos := strings.IndexByte(s[verbEnd+1:], delimiter); closePos >= 0 {
+			return verbEnd + 1 + closePos + 1
+		}
+		return len(s)
+	}
+	for end < len(s) {
+		groupStart := end
+		for groupStart < len(s) && (s[groupStart] == ' ' || s[groupStart] == '\t') {
+			groupStart++
+		}
+		if groupStart >= len(s) {
+			return end
+		}
+		switch s[groupStart] {
+		case '[', '{':
+			next, ok := skipSpecialBalancedGroup(s, groupStart)
+			if !ok {
+				return len(s)
+			}
+			end = next
+		default:
+			return end
+		}
+	}
+	return end
+}
+
+func skipSpecialBalancedGroup(s string, start int) (int, bool) {
+	if start >= len(s) || (s[start] != '[' && s[start] != '{') {
+		return start, false
+	}
+	open := s[start]
+	close := byte('}')
+	if open == '[' {
+		close = ']'
+	}
+	depth := 1
+	for i := start + 1; i < len(s); i++ {
+		if s[i] == '%' && !isEscaped(s, i) {
+			return i, false
+		}
+		if s[i] == '\\' {
+			size := texCommandSize(s[i:])
+			if size > 0 {
+				i += size - 1
+			}
+			continue
+		}
+		switch s[i] {
+		case open:
+			depth++
+		case close:
+			depth--
+			if depth == 0 {
+				return i + 1, true
+			}
+		}
+	}
+	return len(s), false
 }
 
 func recordRewriteStage(path string, input string, fn func(string) string, kind string, before string, after string, changes *[]rewriteChange) string {
@@ -996,13 +2138,21 @@ func rewriteTextSegment(segment string, prior string, rewriteLabels bool, rewrit
 }
 
 func rewriteInlineLimitDisplaystyle(segment string) string {
-	if !strings.HasSuffix(segment, `\)`) || !strings.Contains(segment, `\lim_`) {
+	if !strings.HasSuffix(segment, `\)`) {
 		return segment
 	}
 	body := strings.TrimSuffix(segment, `\)`)
 	var out strings.Builder
 	for start := 0; start < len(body); {
-		pos := strings.Index(body[start:], `\lim_`)
+		pos := -1
+		token := ""
+		for _, candidate := range []string{`\lim\limits_`, `\lim_`} {
+			candidatePos := strings.Index(body[start:], candidate)
+			if candidatePos >= 0 && (pos < 0 || candidatePos < pos) {
+				pos = candidatePos
+				token = candidate
+			}
+		}
 		if pos < 0 {
 			out.WriteString(body[start:])
 			break
@@ -1013,8 +2163,8 @@ func rewriteInlineLimitDisplaystyle(segment string) string {
 		if !strings.HasSuffix(before, `\displaystyle`) {
 			out.WriteString(`\displaystyle`)
 		}
-		out.WriteString(`\lim_`)
-		start = pos + len(`\lim_`)
+		out.WriteString(token)
+		start = pos + len(token)
 	}
 	out.WriteString(`\)`)
 	return out.String()
@@ -3747,24 +4897,19 @@ func isRewriteExamOrganizationLine(trimmed string) bool {
 	if trimmed == "" || strings.HasPrefix(trimmed, "%") {
 		return false
 	}
+	if preservedSpecialSectionRe.MatchString(trimmed) {
+		return false
+	}
 	switch {
 	case strings.HasPrefix(trimmed, `\additionalproblemsection`),
 		strings.HasPrefix(trimmed, `\referenceproblemsection`),
 		strings.HasPrefix(trimmed, `\optionalproblemsection`):
 		return true
-	case strings.HasPrefix(trimmed, `\section{选作题}`),
-		strings.HasPrefix(trimmed, `\section{选考题}`),
-		strings.HasPrefix(trimmed, `\section{附加题}`),
-		strings.HasPrefix(trimmed, `\section{参考题}`),
-		strings.HasPrefix(trimmed, `\section*{选作题}`),
-		strings.HasPrefix(trimmed, `\section*{选考题}`),
-		strings.HasPrefix(trimmed, `\section*{附加题}`),
-		strings.HasPrefix(trimmed, `\section*{参考题}`):
-		return true
-	case strings.HasPrefix(trimmed, `\subsection*{`) &&
-		(strings.Contains(trimmed, "必考题") || strings.Contains(trimmed, "选考题") ||
-			strings.Contains(trimmed, "选作题") || strings.Contains(trimmed, "附加题") ||
-			strings.Contains(trimmed, "参考题")):
+	case (strings.HasPrefix(trimmed, `\section{`) ||
+		strings.HasPrefix(trimmed, `\section*{`) ||
+		strings.HasPrefix(trimmed, `\subsection{`) ||
+		strings.HasPrefix(trimmed, `\subsection*{`)) &&
+		containsExamOrganizationSectionName(trimmed):
 		return true
 	case strings.HasPrefix(trimmed, `\noindent\textbf{【选修`),
 		strings.HasPrefix(trimmed, `\noindent\textbf{A. 【选修`),
@@ -3782,6 +4927,17 @@ func isRewriteExamOrganizationLine(trimmed string) bool {
 	default:
 		return false
 	}
+}
+
+var preservedSpecialSectionRe = regexp.MustCompile(`^\\section\{(?:附加题|选做题|选作题|选考题|选答题|参考题)(?:[：:](?:选择题|填空题|解答题|单选题|多选题))?\}$`)
+
+func containsExamOrganizationSectionName(line string) bool {
+	for _, name := range []string{"必考题", "附加题", "选做题", "选作题", "选考题", "选答题", "参考题"} {
+		if strings.Contains(line, name) {
+			return true
+		}
+	}
+	return false
 }
 
 func isRewriteChoiceCountOrganizationLine(trimmed string) bool {

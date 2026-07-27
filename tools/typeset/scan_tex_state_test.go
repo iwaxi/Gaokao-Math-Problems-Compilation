@@ -749,7 +749,6 @@ func TestContainsExamOrganizationLine(t *testing.T) {
 		`\subsection*{（一）必考题}`,
 		`\subsection*{（二）选考题}`,
 		`\section*{选考题}`,
-		`\section{选作题}`,
 		`\additionalproblemsection`,
 		`\optionalproblemsection`,
 		`\noindent\textbf{【选修 4-4：坐标系与参数方程】}`,
@@ -764,10 +763,84 @@ func TestContainsExamOrganizationLine(t *testing.T) {
 	for _, line := range []string{
 		`某班有 \(50\) 名学生，其中 \(15\) 人选修 \(A\) 课程.`,
 		`\section{解答题}`,
+		`\section{选作题}`,
 		`\begin{problem}`,
 	} {
 		if containsExamOrganizationLine(line) {
 			t.Fatalf("containsExamOrganizationLine(%q) = true, want false", line)
+		}
+	}
+}
+
+func TestStandardSpecialSectionsAreAllowedAndNotOrganizationLines(t *testing.T) {
+	bases := []string{"附加题", "选做题", "选作题", "选考题", "选答题", "参考题"}
+	suffixes := []string{"", "：选择题", "：单选题", "：多选题", "：填空题", "：解答题"}
+	for _, base := range bases {
+		for _, suffix := range suffixes {
+			name := base + suffix
+			if !allowedSection(name) {
+				t.Errorf("allowedSection(%q) = false, want true", name)
+			}
+			if !isSpecialProblemSection(name) {
+				t.Errorf("isSpecialProblemSection(%q) = false, want true", name)
+			}
+			if line := `\section{` + name + `}`; containsExamOrganizationLine(line) {
+				t.Errorf("containsExamOrganizationLine(%q) = true, want false", line)
+			}
+		}
+	}
+}
+
+func TestScanFileAllowsStandardSpecialSections(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sample.tex")
+	var input strings.Builder
+	for _, base := range []string{"附加题", "选做题", "选作题", "选考题", "选答题", "参考题"} {
+		for _, suffix := range []string{"", "：选择题", "：单选题", "：多选题", "：填空题", "：解答题"} {
+			input.WriteString(`\section{` + base + suffix + "}\n")
+		}
+	}
+	if err := os.WriteFile(path, []byte(input.String()), 0644); err != nil {
+		t.Fatal(err)
+	}
+	var hits []hit
+	if err := scanFile(path, &hits); err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range hits {
+		if h.category == "numbered_special_section" || h.category == "exam_organization_line" {
+			t.Fatalf("standard special section reported: %#v", h)
+		}
+	}
+}
+
+func TestSpecialSectionLegacyFormsAndOrganizationTitlesRemainReported(t *testing.T) {
+	for _, line := range []string{
+		`\section*{附加题}`,
+		`\section*{选答题：解答题}`,
+		`\subsection{参考题}`,
+		`\subsection*{（一）必考题}`,
+		`\section{必考题}`,
+		`\section{必考部分}`,
+	} {
+		if !containsExamOrganizationLine(line) {
+			t.Errorf("containsExamOrganizationLine(%q) = false, want true", line)
+		}
+	}
+	for _, line := range []string{
+		`本题满分 5 分，共 4 题.`,
+		`答题说明：请将答案写在答题卡上.`,
+	} {
+		if !containsScoreNote(line) {
+			t.Errorf("containsScoreNote(%q) = false, want true", line)
+		}
+	}
+	if !containsExamOrganizationLine(`请考生在第 22、23 题中任选一题作答.`) {
+		t.Fatal("正文选考导语 should be reported")
+	}
+	for _, name := range []string{"必考题", "必考部分", "选作题：判断题"} {
+		if allowedSection(name) {
+			t.Errorf("allowedSection(%q) = true, want false", name)
 		}
 	}
 }
