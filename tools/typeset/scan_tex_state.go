@@ -562,11 +562,20 @@ func scanStem(path string, lineNo int, stem string, fullLine string, hits *[]hit
 	if !layoutLine && containsTextHalfwidthPunctOutsideMath(stem, textMode) {
 		addHit(hits, "text_halfwidth_punct", path, lineNo, fullLine)
 	}
+	if !layoutLine && containsTextHalfwidthQuestionOutsideMath(stem, textMode) {
+		addHit(hits, "text_halfwidth_question", path, lineNo, fullLine)
+	}
+	if !layoutLine && containsTextHalfwidthExclamationOutsideMath(stem, textMode) {
+		addHit(hits, "text_halfwidth_exclamation", path, lineNo, fullLine)
+	}
 	if !layoutLine && containsChineseFullStopOutsideMath(stem, textMode) {
 		addHit(hits, "chinese_full_stop", path, lineNo, fullLine)
 	}
 	if !layoutLine && containsTextWrappedNumericInterval(stem) {
 		addHit(hits, "text_wrapped_numeric_interval", path, lineNo, fullLine)
+	}
+	if !layoutLine && containsTextBareNumericIntervalList(stem, textMode) {
+		addHit(hits, "text_bare_interval_list", path, lineNo, fullLine)
 	}
 	if containsQuadrantFillLayout(stem) {
 		addHit(hits, "quadrant_fill_layout", path, lineNo, fullLine)
@@ -648,6 +657,10 @@ func scanAnswer(path string, lineNo int, line string, hits *[]hit) {
 		addHit(hits, "text_wrapped_numeric_interval_answer", path, lineNo, line)
 	}
 	mode := mathNone
+	if containsTextBareNumericIntervalList(line, &mode) {
+		addHit(hits, "text_bare_interval_list_answer", path, lineNo, line)
+	}
+	mode = mathNone
 	if containsChineseFullStopOutsideMath(line, &mode) {
 		addHit(hits, "chinese_full_stop_answer", path, lineNo, line)
 	}
@@ -669,11 +682,20 @@ func scanChoice(path string, lineNo int, line string, hits *[]hit, textMode *mat
 	if !layoutLine && containsTextHalfwidthPunctOutsideMath(line, textMode) {
 		addHit(hits, "text_halfwidth_punct_choice", path, lineNo, line)
 	}
+	if !layoutLine && containsTextHalfwidthQuestionOutsideMath(line, textMode) {
+		addHit(hits, "text_halfwidth_question_choice", path, lineNo, line)
+	}
+	if !layoutLine && containsTextHalfwidthExclamationOutsideMath(line, textMode) {
+		addHit(hits, "text_halfwidth_exclamation_choice", path, lineNo, line)
+	}
 	if !layoutLine && containsChineseFullStopOutsideMath(line, textMode) {
 		addHit(hits, "chinese_full_stop_choice", path, lineNo, line)
 	}
 	if !layoutLine && containsTextWrappedNumericInterval(line) {
 		addHit(hits, "text_wrapped_numeric_interval_choice", path, lineNo, line)
+	}
+	if !layoutLine && containsTextBareNumericIntervalList(line, textMode) {
+		addHit(hits, "text_bare_interval_list_choice", path, lineNo, line)
 	}
 	if !layoutLine && containsBareNegativeNumberOutsideMath(line, textMode) {
 		addHit(hits, "bare_negative_number_choice", path, lineNo, line)
@@ -703,11 +725,20 @@ func scanSolution(path string, lineNo int, line string, hits *[]hit, mode *mathM
 	if !layoutLine && containsTextHalfwidthPunctOutsideMath(line, textMode) {
 		addHit(hits, "text_halfwidth_punct_solution", path, lineNo, line)
 	}
+	if !layoutLine && containsTextHalfwidthQuestionOutsideMath(line, textMode) {
+		addHit(hits, "text_halfwidth_question_solution", path, lineNo, line)
+	}
+	if !layoutLine && containsTextHalfwidthExclamationOutsideMath(line, textMode) {
+		addHit(hits, "text_halfwidth_exclamation_solution", path, lineNo, line)
+	}
 	if !layoutLine && containsChineseFullStopOutsideMath(line, textMode) {
 		addHit(hits, "chinese_full_stop_solution", path, lineNo, line)
 	}
 	if !layoutLine && containsTextWrappedNumericInterval(line) {
 		addHit(hits, "text_wrapped_numeric_interval_solution", path, lineNo, line)
+	}
+	if !layoutLine && containsTextBareNumericIntervalList(line, textMode) {
+		addHit(hits, "text_bare_interval_list_solution", path, lineNo, line)
 	}
 	if containsQuadrantFillLayout(line) {
 		addHit(hits, "quadrant_fill_layout_solution", path, lineNo, line)
@@ -802,6 +833,32 @@ func containsTextHalfwidthPunctOutsideMath(line string, mode *mathMode) bool {
 			return
 		}
 		if textSegmentHasHalfwidthPunct(segment, prior) {
+			found = true
+		}
+	})
+	return found
+}
+
+func containsTextHalfwidthQuestionOutsideMath(line string, mode *mathMode) bool {
+	if isLayoutCommandLine(line) {
+		return false
+	}
+	found := false
+	scanTextSegmentsOutsideMath(line, mode, func(segment string, prior string) {
+		if !found && textSegmentHasHalfwidthQuestion(segment, prior) {
+			found = true
+		}
+	})
+	return found
+}
+
+func containsTextHalfwidthExclamationOutsideMath(line string, mode *mathMode) bool {
+	if isLayoutCommandLine(line) {
+		return false
+	}
+	found := false
+	scanTextSegmentsOutsideMath(line, mode, func(segment string, prior string) {
+		if !found && textSegmentHasHalfwidthExclamation(segment, prior) {
 			found = true
 		}
 	})
@@ -913,6 +970,63 @@ func textSegmentHasHalfwidthPunct(segment string, prior string) bool {
 		i += size
 	}
 	return false
+}
+
+func textSegmentHasHalfwidthQuestion(segment string, prior string) bool {
+	return textSegmentHasHalfwidthMark(segment, prior, '?')
+}
+
+func textSegmentHasHalfwidthExclamation(segment string, prior string) bool {
+	return textSegmentHasHalfwidthMark(segment, prior, '!')
+}
+
+func textSegmentHasHalfwidthMark(segment string, prior string, mark byte) bool {
+	var out strings.Builder
+	for i := 0; i < len(segment); {
+		if segment[i] == '%' && !isEscaped(segment, i) {
+			return false
+		}
+		if segment[i] == '\\' {
+			size := texCommandSize(segment[i:])
+			out.WriteString(segment[i : i+size])
+			i += size
+			continue
+		}
+		if segment[i] == mark && shouldReportTextHalfwidthMark(prior+out.String(), segment[i+1:], mark) {
+			return true
+		}
+		r, size := utf8.DecodeRuneInString(segment[i:])
+		out.WriteRune(r)
+		i += size
+	}
+	return false
+}
+
+func shouldReportTextHalfwidthMark(prior string, after string, mark byte) bool {
+	trimmedPrior := strings.TrimRightFunc(prior, unicode.IsSpace)
+	trimmedAfter := strings.TrimLeftFunc(after, unicode.IsSpace)
+	if specialHalfwidthMarkPlaceholder(prior, after) {
+		return false
+	}
+	if trimmedAfter == "" {
+		last := lastRuneOrZero(trimmedPrior)
+		return strings.HasSuffix(trimmedPrior, `\)`) || unicode.In(last, unicode.Han) || isCJKPunctuation(last)
+	}
+	prev := beforeNonSpace(prior)
+	next := firstNonSpace(after)
+	if prev == 0 || next == 0 || prev == '\\' || next == '\\' {
+		return false
+	}
+	if unicode.In(prev, unicode.Han) || unicode.In(next, unicode.Han) || isCJKPunctuation(prev) || isCJKPunctuation(next) {
+		return true
+	}
+	_ = mark
+	return false
+}
+
+func specialHalfwidthMarkPlaceholder(prior string, after string) bool {
+	return strings.HasSuffix(strings.TrimRightFunc(prior, unicode.IsSpace), "“") &&
+		strings.HasPrefix(strings.TrimLeftFunc(after, unicode.IsSpace), "”")
 }
 
 func textSegmentHasBareNegativeNumber(segment string, prior string) bool {
@@ -1318,6 +1432,278 @@ func containsTextWrappedNumericInterval(s string) bool {
 		return true
 	}
 	return textWrappedPlainNumericIntervalPattern.MatchString(stripInlineMath(s))
+}
+
+var bareNumericIntervalEndpointScanRe = regexp.MustCompile(`[+-]?(?:\d+(?:\.\d+)?|\.\d+)`)
+
+// containsTextBareNumericIntervalList finds at least two adjacent numeric
+// intervals in prose, excluding math spans, command arguments, comments,
+// paths, URLs, coordinates, and single intervals.
+func containsTextBareNumericIntervalList(line string, mode *mathMode) bool {
+	code, _ := splitAtComment(line)
+	for i := 0; i < len(code); {
+		if *mode != mathNone {
+			next, ok := findMathEnd(code[i:], *mode)
+			if !ok {
+				return false
+			}
+			i += next
+			*mode = mathNone
+			continue
+		}
+		if next, math, openingLen := findMathStart(code[i:]); next == 0 && openingLen > 0 {
+			i += openingLen
+			*mode = math
+			continue
+		}
+		if code[i] == '\\' {
+			i += scanBareCommandInvocation(code[i:])
+			continue
+		}
+		if code[i] == '$' {
+			if strings.HasPrefix(code[i:], "$$") {
+				i += 2
+				*mode = mathDoubleDollar
+			} else {
+				i++
+				*mode = mathDollar
+			}
+			continue
+		}
+		if end, ok := parseBareNumericIntervalScan(code, i); ok && !specialBarePathScanAt(code, i) {
+			if _, count := parseBareNumericIntervalRunScan(code, i, end); count >= 2 {
+				return true
+			}
+		}
+		_, size := utf8.DecodeRuneInString(code[i:])
+		i += size
+	}
+	return false
+}
+
+func parseBareNumericIntervalRunScan(code string, start, firstEnd int) (int, int) {
+	end, count := firstEnd, 1
+	for {
+		next := nextBareIntervalStartScan(code, end)
+		if next < 0 {
+			break
+		}
+		nextEnd, ok := parseBareNumericIntervalScan(code, next)
+		if !ok || specialBarePathScanAt(code, next) {
+			break
+		}
+		end, count = nextEnd, count+1
+	}
+	return end, count
+}
+
+func nextBareIntervalStartScan(code string, end int) int {
+	i := end
+	space := false
+	for i < len(code) {
+		r, size := utf8.DecodeRuneInString(code[i:])
+		if !unicode.IsSpace(r) {
+			break
+		}
+		space = true
+		i += size
+	}
+	if i < len(code) && (code[i] == ',' || strings.HasPrefix(code[i:], "，")) {
+		if code[i] == ',' {
+			i++
+		} else {
+			i += len("，")
+		}
+		for i < len(code) {
+			r, size := utf8.DecodeRuneInString(code[i:])
+			if !unicode.IsSpace(r) {
+				break
+			}
+			i += size
+		}
+		if !strings.HasPrefix(code[i:], "…") && !strings.HasPrefix(code[i:], "...") && !strings.HasPrefix(code[i:], `\dots`) && !strings.HasPrefix(code[i:], `\cdots`) {
+			return i
+		}
+	}
+	if strings.HasPrefix(code[i:], "…") {
+		for strings.HasPrefix(code[i:], "…") {
+			i += len("…")
+		}
+	} else if strings.HasPrefix(code[i:], "...") {
+		i += len("...")
+	} else if strings.HasPrefix(code[i:], `\dots`) {
+		i += len(`\dots`)
+	} else if strings.HasPrefix(code[i:], `\cdots`) {
+		i += len(`\cdots`)
+	} else if space {
+		return i
+	} else {
+		return -1
+	}
+	for i < len(code) {
+		r, size := utf8.DecodeRuneInString(code[i:])
+		if !unicode.IsSpace(r) {
+			break
+		}
+		i += size
+	}
+	if i < len(code) && (code[i] == ',' || strings.HasPrefix(code[i:], "，")) {
+		if code[i] == ',' {
+			i++
+		} else {
+			i += len("，")
+		}
+		for i < len(code) {
+			r, size := utf8.DecodeRuneInString(code[i:])
+			if !unicode.IsSpace(r) {
+				break
+			}
+			i += size
+		}
+	}
+	return i
+}
+
+func parseBareNumericIntervalScan(code string, start int) (int, bool) {
+	if start >= len(code) {
+		return 0, false
+	}
+	left, leftSize := utf8.DecodeRuneInString(code[start:])
+	if left != '[' && left != '(' && left != '［' && left != '（' {
+		return 0, false
+	}
+	i := start + leftSize
+	for i < len(code) && (code[i] == ' ' || code[i] == '\t') {
+		i++
+	}
+	match := bareNumericIntervalEndpointScanRe.FindStringIndex(code[i:])
+	if match == nil || match[0] != 0 {
+		return 0, false
+	}
+	i += match[1]
+	for i < len(code) && (code[i] == ' ' || code[i] == '\t') {
+		i++
+	}
+	if i >= len(code) || code[i] != ',' {
+		return 0, false
+	}
+	i++
+	for i < len(code) && (code[i] == ' ' || code[i] == '\t') {
+		i++
+	}
+	match = bareNumericIntervalEndpointScanRe.FindStringIndex(code[i:])
+	if match == nil || match[0] != 0 {
+		return 0, false
+	}
+	i += match[1]
+	for i < len(code) && (code[i] == ' ' || code[i] == '\t') {
+		i++
+	}
+	right, size := utf8.DecodeRuneInString(code[i:])
+	if right != ')' && right != ']' && right != '）' && right != '］' {
+		return 0, false
+	}
+	if (left == '(' || left == '（') && (right == ')' || right == '）') {
+		return 0, false
+	}
+	after := i + size
+	if after < len(code) && isASCIIDigit(code[after]) {
+		return 0, false
+	}
+	return after, true
+}
+
+func scanBareCommandInvocation(code string) int {
+	end := texCommandSize(code)
+	if end <= 0 {
+		return 1
+	}
+	if end == len(`\verb`) && strings.HasPrefix(code, `\verb`) {
+		return skipScanBareCommand(code)
+	}
+	for end < len(code) {
+		start := end
+		for start < len(code) && (code[start] == ' ' || code[start] == '\t') {
+			start++
+		}
+		if start >= len(code) || (code[start] != '[' && code[start] != '{') {
+			break
+		}
+		next := scanBareBalancedGroup(code, start)
+		if next <= start {
+			return len(code)
+		}
+		end = next
+	}
+	return end
+}
+
+func scanBareBalancedGroup(code string, start int) int {
+	open := code[start]
+	close := byte('}')
+	if open == '[' {
+		close = ']'
+	}
+	depth := 1
+	for i := start + 1; i < len(code); i++ {
+		if code[i] == '\\' {
+			i += texCommandSize(code[i:]) - 1
+			continue
+		}
+		if code[i] == open {
+			depth++
+		} else if code[i] == close {
+			depth--
+			if depth == 0 {
+				return i + 1
+			}
+		}
+	}
+	return len(code)
+}
+
+func skipScanBareCommand(code string) int {
+	end := texCommandSize(code)
+	if end < len(code) && code[end] == '*' {
+		end++
+	}
+	if end >= len(code) || unicode.IsSpace(rune(code[end])) {
+		return len(code)
+	}
+	delim := code[end]
+	if close := strings.IndexByte(code[end+1:], delim); close >= 0 {
+		return end + 1 + close + 1
+	}
+	return len(code)
+}
+
+func specialBarePathScanAt(code string, pos int) bool {
+	start := pos
+	for start > 0 {
+		r, size := utf8.DecodeLastRuneInString(code[:start])
+		if unicode.IsSpace(r) {
+			break
+		}
+		start -= size
+	}
+	end := pos
+	for end < len(code) {
+		r, size := utf8.DecodeRuneInString(code[end:])
+		if unicode.IsSpace(r) {
+			break
+		}
+		end += size
+	}
+	token := strings.ToLower(code[start:end])
+	if strings.Contains(token, `\jobname`) || strings.Contains(token, "http://") || strings.Contains(token, "https://") {
+		return true
+	}
+	for _, ext := range []string{".tex", ".png", ".jpg", ".jpeg", ".pdf", ".svg", ".eps"} {
+		if strings.Contains(token, ext) {
+			return true
+		}
+	}
+	return strings.Contains(token, "/")
 }
 
 func containsInlineLimWithoutDisplaystyle(s string) bool {

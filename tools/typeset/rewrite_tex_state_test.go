@@ -190,6 +190,172 @@ func TestRewriteSpecialPunctuationOnlyTextColon(t *testing.T) {
 	}
 }
 
+func TestRewriteSpecialPunctuationOnlyQuestionsAndExclamations(t *testing.T) {
+	input := strings.Join([]string{
+		`问题? 还有! 一行多个?！`,
+		`公式 \(x=?\) 与流程 \(i<3?\) 和阶乘 \(n!\) 以及命令 \! 保持原样。`,
+		`公式尾 \(x=1\)? 允许正文问号转换!`,
+		`表格 & ? & ! & ? \\ 保持原样。`,
+		`题面字迹模糊占位符 “?” 和 “!” 保持原样。`,
+		`verbatim \verb|? !| 与路径 img/foo?bar.png 保持原样。`,
+	}, "\n")
+	want := strings.Join([]string{
+		`问题？ 还有！ 一行多个？！`,
+		`公式 \(x=?\) 与流程 \(i<3?\) 和阶乘 \(n!\) 以及命令 \! 保持原样。`,
+		`公式尾 \(x=1\)？ 允许正文问号转换！`,
+		`表格 & ? & ! & ? \\ 保持原样。`,
+		`题面字迹模糊占位符 “?” 和 “!” 保持原样。`,
+		`verbatim \verb|? !| 与路径 img/foo?bar.png 保持原样。`,
+	}, "\n")
+
+	got, changes := rewriteSpecialPunctuationFile("content/2011/shanghai_science.tex", input)
+	if got != want {
+		t.Fatalf("question/exclamation rewrite = %q, want %q", got, want)
+	}
+	counts := map[string]int{}
+	for _, change := range changes {
+		counts[change.kind]++
+	}
+	if counts["text_halfwidth_question"] != 2 || counts["text_halfwidth_exclamation"] != 2 {
+		t.Fatalf("question/exclamation change kinds = %#v, want question=2 exclamation=2", counts)
+	}
+	second, secondChanges := rewriteSpecialPunctuationFile("content/2011/shanghai_science.tex", got)
+	if second != got || len(secondChanges) != 0 {
+		t.Fatalf("question/exclamation rewrite is not idempotent: second changes=%#v", secondChanges)
+	}
+}
+
+func TestRewriteSpecialPunctuationOnlyTeXMathCommandsSeparatedByComma(t *testing.T) {
+	input := `上述命题中的向量 \bs{b}, \bs{c} 和 \bs{\alpha} 在同一平面内.`
+	want := `上述命题中的向量 \bs{b}， \bs{c} 和 \bs{\alpha} 在同一平面内.`
+	got, changes := rewriteSpecialPunctuationFile("content/2013/guangdong_liberal.tex", input)
+	if got != want {
+		t.Fatalf("TeX math-command comma rewrite = %q, want %q", got, want)
+	}
+	if len(changes) != 1 || changes[0].kind != "text_halfwidth_comma" {
+		t.Fatalf("TeX math-command comma changes = %#v, want one text_halfwidth_comma", changes)
+	}
+}
+
+func TestRewriteSpecialPunctuationOnlyQuestionsAfterUnitsAndNumbers(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{
+			name:  "unit slash before prose question",
+			input: `\item 当汽车以 40 千米/小时的速度匀速行驶时，从甲地到乙地要耗油多少升?`,
+			want:  `\item 当汽车以 40 千米/小时的速度匀速行驶时，从甲地到乙地要耗油多少升？`,
+		},
+		{
+			name:  "numeric question",
+			input: `\item ... 最大值是否超过 3? 说明理由.`,
+			want:  `\item ... 最大值是否超过 3？ 说明理由.`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, changes := rewriteSpecialPunctuationFile("content/2099/special.tex", tt.input)
+			if got != tt.want {
+				t.Fatalf("question rewrite = %q, want %q", got, tt.want)
+			}
+			if len(changes) != 1 || changes[0].kind != "text_halfwidth_question" {
+				t.Fatalf("question changes = %#v, want one text_halfwidth_question", changes)
+			}
+		})
+	}
+}
+
+func TestRewriteSpecialInlineMathIntervalLists(t *testing.T) {
+	tests := []struct {
+		name, input, want string
+	}{
+		{"mixed endpoints", `区间 \([20.5, 21.5), [21.5, 22.5), [22.5, 23.5]\)`, `区间 \([20.5, 21.5)\)，\([21.5, 22.5)\)，\([22.5, 23.5]\)`},
+		{"no spaces and dots", `区间 \([1,2),[2,3],\dots,[4,5]\)`, `区间 \([1,2)\)，\([2,3]\)，\(\dots\)，\([4,5]\)`},
+		{"single interval protected", `区间 \([1,2)\) 与坐标 \((1,2)\) 及函数 \(f(x,y)\) 保持原样`, `区间 \([1,2)\) 与坐标 \((1,2)\) 及函数 \(f(x,y)\) 保持原样`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := rewriteSpecialInlineMathObjectLists(tt.input)
+			if got != tt.want {
+				t.Fatalf("interval list rewrite = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRewriteSpecialBareNumericIntervalLists(t *testing.T) {
+	tests := []struct {
+		name, input, want string
+	}{
+		{
+			name:  "mixed separators and right parentheses",
+			input: `成绩分组区间是：[40,50)，[50,60), [60,70), [70,80), [80,90), [90,100].`,
+			want:  `成绩分组区间是：\([40,50)\)，\([50,60)\)，\([60,70)\)，\([70,80)\)，\([80,90)\)，\([90,100]\).`,
+		},
+		{
+			name:  "space separated table intervals",
+			input: `分数段 [50,60) [60,70) [70,80) [80,90)`,
+			want:  `分数段 \([50,60)\)，\([60,70)\)，\([70,80)\)，\([80,90)\)`,
+		},
+		{
+			name:  "ellipsis in interval list",
+			input: `分组区间为 (490,495], (495,500], …, (510,515].`,
+			want:  `分组区间为 \((490,495]\)，\((495,500]\)，…，\((510,515]\).`,
+		},
+		{
+			name:  "single and protected objects",
+			input: `单个 [1,2)；坐标 (1,2)；函数 f(1,2)；集合 {1,2}；公式 \([1,2), [2,3)\)。`,
+			want:  `单个 [1,2)；坐标 (1,2)；函数 f(1,2)；集合 {1,2}；公式 \([1,2)\)，\([2,3)\)。`,
+		},
+		{
+			name:  "command arguments and paths",
+			input: `\foo{[1,2), [2,3)} img/[1,2),[2,3).`,
+			want:  `\foo{[1,2), [2,3)} img/[1,2),[2,3).`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := rewriteSpecialIntervalLists(tt.input)
+			if got != tt.want {
+				t.Fatalf("bare interval list rewrite = %q, want %q", got, tt.want)
+			}
+			if second := rewriteSpecialIntervalLists(got); second != got {
+				t.Fatalf("bare interval list rewrite is not idempotent: %q", second)
+			}
+		})
+	}
+}
+
+func TestRewriteSpecialBareNumericIntervalListsNormalizesFullwidthLeftAndEllipsisComma(t *testing.T) {
+	tests := []struct {
+		name, input, want string
+	}{
+		{
+			name:  "ellipsis followed by fullwidth comma",
+			input: `分组区间为 [1,2)，…，[3,4).`,
+			want:  `分组区间为 \([1,2)\)，…，\([3,4)\).`,
+		},
+		{
+			name:  "fullwidth left delimiters",
+			input: `分组区间为 ［1,2），［2,3］`,
+			want:  `分组区间为 \([1,2)\)，\([2,3]\)`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := rewriteSpecialBareIntervalLists(tt.input)
+			if got != tt.want {
+				t.Fatalf("bare interval list rewrite = %q, want %q", got, tt.want)
+			}
+			if second := rewriteSpecialBareIntervalLists(got); second != got {
+				t.Fatalf("bare interval list rewrite is not idempotent: %q", second)
+			}
+		})
+	}
+}
+
 func TestRewriteSpecialPunctuationOnlyProtectsMultilineCommandArguments(t *testing.T) {
 	input := strings.Join([]string{
 		`\foo[可选参数一:参数二,参数三;参数四(括号)]{`,
@@ -698,6 +864,8 @@ func TestSpecialPunctuationOnlyCLIPrintsStableCounts(t *testing.T) {
 		"text_halfwidth_comma=1\n",
 		"text_halfwidth_semicolon=0\n",
 		"text_halfwidth_colon=0\n",
+		"text_halfwidth_question=0\n",
+		"text_halfwidth_exclamation=0\n",
 		"ambiguity_count=0\n",
 	}
 	for _, want := range wantLines {
@@ -727,6 +895,55 @@ func TestSpecialPunctuationOnlyCLIPrintsStableCounts(t *testing.T) {
 	}
 	if strings.Contains(string(defaultOutput), "inline_math_object_list=") || strings.Contains(string(defaultOutput), "ambiguity_count=") {
 		t.Fatalf("default CLI output gained special-only summary:\n%s", defaultOutput)
+	}
+}
+
+func TestSpecialTextPunctuationOnlyCLIExcludesInlineMathLists(t *testing.T) {
+	tmpDir := t.TempDir()
+	inputPath := filepath.Join(tmpDir, "sample.tex")
+	input := "点 \\(A, M\\) 共线。\n问题?\n"
+	if err := os.WriteFile(inputPath, []byte(input), 0644); err != nil {
+		t.Fatal(err)
+	}
+	sourcePath := "rewrite_tex_state.go"
+	if _, err := os.Stat(sourcePath); err != nil {
+		sourcePath = filepath.Join("tools", "typeset", "rewrite_tex_state.go")
+	}
+	cmd := exec.Command("go", "run", sourcePath, "-root", inputPath,
+		"-special-text-punctuation-only", "-max", "0")
+	outputBytes, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("special-text-only CLI failed: %v\n%s", err, outputBytes)
+	}
+	output := string(outputBytes)
+	if !strings.Contains(output, "inline_math_object_list=0\n") {
+		t.Fatalf("special-text-only CLI reported inline list changes:\n%s", output)
+	}
+	if !strings.Contains(output, "text_halfwidth_question=1\n") {
+		t.Fatalf("special-text-only CLI missing question count:\n%s", output)
+	}
+}
+
+func TestSpecialIntervalListOnlyCLIExcludesSimpleLists(t *testing.T) {
+	tmpDir := t.TempDir()
+	inputPath := filepath.Join(tmpDir, "sample.tex")
+	input := "区间 \\([1,2), [2,3]\\)；点 \\(A, M\\) 共线。\n"
+	if err := os.WriteFile(inputPath, []byte(input), 0644); err != nil {
+		t.Fatal(err)
+	}
+	sourcePath := "rewrite_tex_state.go"
+	if _, err := os.Stat(sourcePath); err != nil {
+		sourcePath = filepath.Join("tools", "typeset", "rewrite_tex_state.go")
+	}
+	cmd := exec.Command("go", "run", sourcePath, "-root", inputPath,
+		"-special-interval-list-only", "-max", "0")
+	outputBytes, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("special-interval-only CLI failed: %v\n%s", err, outputBytes)
+	}
+	output := string(outputBytes)
+	if !strings.Contains(output, "inline_math_interval_list=1\n") || strings.Contains(output, "inline_math_object_list=1\n") {
+		t.Fatalf("special-interval-only CLI counts =\n%s", output)
 	}
 }
 
@@ -783,8 +1000,16 @@ func TestRewriteSpecialPunctuationOnlyAllChangesAtomic(t *testing.T) {
 		}
 		asciiCommaDelta := strings.Count(input, ",") - strings.Count(output, ",")
 		fullCommaDelta := strings.Count(output, "，") - strings.Count(input, "，")
-		if asciiCommaDelta != fullCommaDelta || asciiCommaDelta < 0 {
-			t.Fatalf("%s invalid aggregate comma delta: ascii=%d fullwidth=%d", path, asciiCommaDelta, fullCommaDelta)
+		bareIntervalFullCommaDelta := 0
+		for _, change := range changes {
+			if change.kind == "text_bare_interval_list" {
+				fullDelta := strings.Count(change.after, "，") - strings.Count(change.before, "，")
+				asciiDelta := strings.Count(change.before, ",") - strings.Count(change.after, ",")
+				bareIntervalFullCommaDelta += fullDelta - asciiDelta
+			}
+		}
+		if asciiCommaDelta+bareIntervalFullCommaDelta != fullCommaDelta || asciiCommaDelta < 0 {
+			t.Fatalf("%s invalid aggregate comma delta: ascii=%d bare-list=%d fullwidth=%d", path, asciiCommaDelta, bareIntervalFullCommaDelta, fullCommaDelta)
 		}
 		asciiSemicolonDelta := strings.Count(input, ";") - strings.Count(output, ";")
 		fullSemicolonDelta := strings.Count(output, "；") - strings.Count(input, "；")
@@ -796,6 +1021,16 @@ func TestRewriteSpecialPunctuationOnlyAllChangesAtomic(t *testing.T) {
 		if asciiColonDelta != fullColonDelta || asciiColonDelta < 0 {
 			t.Fatalf("%s invalid aggregate colon delta: ascii=%d fullwidth=%d", path, asciiColonDelta, fullColonDelta)
 		}
+		asciiQuestionDelta := strings.Count(input, "?") - strings.Count(output, "?")
+		fullQuestionDelta := strings.Count(output, "？") - strings.Count(input, "？")
+		if asciiQuestionDelta != fullQuestionDelta || asciiQuestionDelta < 0 {
+			t.Fatalf("%s invalid aggregate question delta: ascii=%d fullwidth=%d", path, asciiQuestionDelta, fullQuestionDelta)
+		}
+		asciiExclamationDelta := strings.Count(input, "!") - strings.Count(output, "!")
+		fullExclamationDelta := strings.Count(output, "！") - strings.Count(input, "！")
+		if asciiExclamationDelta != fullExclamationDelta || asciiExclamationDelta < 0 {
+			t.Fatalf("%s invalid aggregate exclamation delta: ascii=%d fullwidth=%d", path, asciiExclamationDelta, fullExclamationDelta)
+		}
 		for _, change := range changes {
 			switch change.kind {
 			case "inline_math_object_list":
@@ -803,6 +1038,15 @@ func TestRewriteSpecialPunctuationOnlyAllChangesAtomic(t *testing.T) {
 					t.Fatalf("%s:%d inline-math list record contains unrelated changes", path, change.line)
 				}
 				assertSpecialInlineMathObjectListOnly(t, path, change)
+			case "inline_math_interval_list":
+				if rewriteSpecialIntervalLists(change.before) != change.after {
+					t.Fatalf("%s:%d inline-math interval record contains unrelated changes", path, change.line)
+				}
+				assertSpecialInlineMathObjectListOnly(t, path, change)
+			case "text_bare_interval_list":
+				if rewriteSpecialBareIntervalLists(change.before) != change.after {
+					t.Fatalf("%s:%d bare interval record contains unrelated changes", path, change.line)
+				}
 			case "text_halfwidth_paren":
 				before, after := normalizeSpecialParenPairText(change.before), normalizeSpecialParenPairText(change.after)
 				if before != after {
@@ -821,6 +1065,10 @@ func TestRewriteSpecialPunctuationOnlyAllChangesAtomic(t *testing.T) {
 				assertSpecialPunctuationOnly(t, path, change, ";", "；")
 			case "text_halfwidth_colon":
 				assertSpecialPunctuationOnly(t, path, change, ":", "：")
+			case "text_halfwidth_question":
+				assertSpecialPunctuationOnly(t, path, change, "?", "？")
+			case "text_halfwidth_exclamation":
+				assertSpecialPunctuationOnly(t, path, change, "!", "！")
 			default:
 				t.Fatalf("%s:%d emitted unexpected change kind %q", path, change.line, change.kind)
 			}

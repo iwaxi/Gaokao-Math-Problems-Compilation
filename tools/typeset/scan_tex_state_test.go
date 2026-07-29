@@ -226,6 +226,46 @@ func TestContainsTextHalfwidthPunctOutsideMath(t *testing.T) {
 	}
 }
 
+func TestContainsTextCommaOutsideMathBetweenInlineMathObjects(t *testing.T) {
+	mode := mathNone
+	if !containsTextCommaOutsideMath(`点 \(A\), \(B\) 在直线上.`, &mode) {
+		t.Fatal("expected comma between separated inline math objects to be reported")
+	}
+
+	mode = mathNone
+	if !containsTextCommaOutsideMath(`点 \(A\), \(B\), \(C\) 共线.`, &mode) {
+		t.Fatal("expected multiple commas between separated inline math objects to be reported")
+	}
+}
+
+func TestScanFileReportsProseQuestionsAndExclamationsOnly(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sample.tex")
+	input := "\\begin{problem}\n" +
+		"问题? 还有! 公式尾 \\(x=1\\)?\n" +
+		"公式 \\(x=?\\) 与流程 \\(i<3?\\) 和阶乘 \\(n!\\) 以及命令 \\! 保持原样。\n" +
+		"表格 & ? & ! & ? \\\\ 保持原样。\n" +
+		"题面字迹模糊占位符 “?” 和 “!” 保持原样。\n" +
+		"verbatim \\verb|? !| 与路径 img/foo?bar.png 保持原样。\n" +
+		"\\end{problem}\n"
+	if err := os.WriteFile(path, []byte(input), 0644); err != nil {
+		t.Fatal(err)
+	}
+	var hits []hit
+	if err := scanFile(path, &hits); err != nil {
+		t.Fatal(err)
+	}
+	counts := map[string]int{}
+	for _, h := range hits {
+		if h.category == "text_halfwidth_question" || h.category == "text_halfwidth_exclamation" {
+			counts[h.category]++
+		}
+	}
+	if counts["text_halfwidth_question"] != 1 || counts["text_halfwidth_exclamation"] != 1 {
+		t.Fatalf("question/exclamation scan counts = %#v, want one question line and one exclamation line", counts)
+	}
+}
+
 func TestContainsChineseFullStopOutsideMath(t *testing.T) {
 	mode := mathNone
 	if !containsChineseFullStopOutsideMath(`因此答案为 \(2\)。`, &mode) {
@@ -720,6 +760,75 @@ func TestScanFileReportsTextWrappedNumericInterval(t *testing.T) {
 	}
 	if intervalHits[0].line != 2 {
 		t.Fatalf("text-wrapped interval hit line = %d, want 2", intervalHits[0].line)
+	}
+}
+
+func TestScanFileReportsBareNumericIntervalLists(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sample.tex")
+	input := "\\begin{problem}\n" +
+		"成绩分组区间是：[40,50)，[50,60), [60,70), [70,80), [80,90), [90,100].\n" +
+		"单个 [1,2)；坐标 (1,2)；公式 \\([1,2), [2,3)\\)。\n" +
+		"\\foo{[1,2), [2,3)} img/[1,2),[2,3).\n" +
+		"\\end{problem}\n"
+	if err := os.WriteFile(path, []byte(input), 0644); err != nil {
+		t.Fatal(err)
+	}
+	var hits []hit
+	if err := scanFile(path, &hits); err != nil {
+		t.Fatal(err)
+	}
+	var bare []hit
+	for _, h := range hits {
+		if h.category == "text_bare_interval_list" {
+			bare = append(bare, h)
+		}
+	}
+	if len(bare) != 1 || bare[0].line != 2 {
+		t.Fatalf("text_bare_interval_list hits = %#v, want one hit on line 2", bare)
+	}
+}
+
+func TestScanFileReportsBareNumericIntervalListsWithFullwidthLeftAndEllipsisComma(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sample.tex")
+	input := "\\begin{problem}\n" +
+		"分组区间为 [1,2)，…，[3,4).\n" +
+		"分组区间为 ［1,2），［2,3］。\n" +
+		"\\end{problem}\n"
+	if err := os.WriteFile(path, []byte(input), 0644); err != nil {
+		t.Fatal(err)
+	}
+	var hits []hit
+	if err := scanFile(path, &hits); err != nil {
+		t.Fatal(err)
+	}
+	var bare []hit
+	for _, h := range hits {
+		if h.category == "text_bare_interval_list" {
+			bare = append(bare, h)
+		}
+	}
+	if len(bare) != 2 {
+		t.Fatalf("text_bare_interval_list hits = %#v, want one hit per interval-list line", bare)
+	}
+}
+
+func TestContainsTextBareNumericIntervalListProtectsSingleAndObjects(t *testing.T) {
+	for _, line := range []string{
+		`单个 [1,2)`,
+		`坐标 (1,2) 与函数 f(1,2) 及集合 {1,2}`,
+		`公式 \([1,2), [2,3)\)`,
+		`\foo{[1,2), [2,3)}`,
+		`img/[1,2),[2,3).`,
+	} {
+		mode := mathNone
+		if containsTextBareNumericIntervalList(line, &mode) {
+			t.Fatalf("containsTextBareNumericIntervalList(%q) = true, want false", line)
+		}
+	}
+	if mode := mathNone; !containsTextBareNumericIntervalList(`列表 [1,2), [2,3]`, &mode) {
+		t.Fatal("expected bare numeric interval list hit")
 	}
 }
 
