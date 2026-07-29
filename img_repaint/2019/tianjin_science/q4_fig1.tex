@@ -49,7 +49,9 @@
     \draw[flowarrow] (parity.east) -- (7.00,-3.25) -- (7.00,-5.01) -- (odd.north);
     \node[branchlabel, anchor=west] at (4.55,-2.78) {否};
     \draw (pow.south) -- (join);
-    \draw[flowarrow] (odd.south) -- (7.00,-7.65) -- (join);
+    % Keep the branch arrowhead 3 mm away from the merge junction.
+    \draw[flowarrow] (odd.south) -- (7.00,-7.65) -- (0.90,-7.65);
+    \draw (0.90,-7.65) -- (join);
     \draw[flowarrow] (join) -- (inc.north);
 
     % Update, loop test, and return edge.
@@ -57,7 +59,8 @@
     \draw[flowarrow] (stoptest.south) -- (output.north);
     \node[branchlabel, anchor=west] at (0.28,-10.85) {是};
     \draw[flowarrow] (output.south) -- (finish.north);
-    \draw[flowarrow] (stoptest.west) -- (-5.20,-10.05) -- (-5.20,-2.65)
-        -- (0,-2.65);
-    \node[branchlabel, anchor=west] at (-5.00,-9.58) {否};
+    \draw[flowarrow] (stoptest.west) -- (-6.00,-10.05) -- (-6.00,-2.65)
+        -- (-0.90,-2.65);
+    \draw (-0.90,-2.65) -- (0,-2.65);
+    \node[branchlabel, anchor=west] at (-5.80,-9.58) {否};
 \end{tikzpicture}
