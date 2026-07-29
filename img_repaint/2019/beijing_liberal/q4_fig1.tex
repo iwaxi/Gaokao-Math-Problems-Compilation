@@ -14,10 +14,10 @@
 % sit beside the corresponding outgoing connector without touching a line.
 
 \begin{tikzpicture}[x=1cm,y=1.023cm,>=Stealth,baseline,
-  every node/.style={text centered,anchor=center,
-    execute at begin node=\setlength{\parindent}{0pt}},
-  flowbox/.style={draw,text centered,anchor=center,
-    inner xsep=3pt,inner ysep=2pt}]
+  flowtext/.style={anchor=center,align=center,
+    execute at begin node={\setlength{\parindent}{0pt}\noindent}},
+  every node/.style={flowtext},
+  flowbox/.style={draw,flowtext,inner xsep=3pt,inner ysep=2pt}]
   % Source-proportional bounding box: 6.0 cm x 8.6 cm, with restrained white margins.
   \path[use as bounding box] (0,0) rectangle (6,8.6);
 
@@ -26,7 +26,7 @@
         minimum width=1.20cm,minimum height=0.72cm] (start) at (1.92,8.06) {开始};
   \node[flowbox,line width=0.45pt,
         minimum width=2.72cm,minimum height=0.70cm] (init) at (1.92,6.75)
-        {$k=1,\ s=1$};
+        {$k=1,s=1$};
   \node[flowbox,line width=0.45pt,
         minimum width=2.43cm,minimum height=1.29cm] (calc) at (1.92,4.80)
         {$\displaystyle s=\frac{2s^2}{3s-2}$};
@@ -43,8 +43,8 @@
   \coordinate (out-br) at (2.69,1.36);
   \coordinate (out-bl) at (0.88,1.36);
   \draw[line width=0.45pt] (out-tl) -- (out-tr) -- (out-br) -- (out-bl) -- cycle;
-  \node[text centered,anchor=center,inner xsep=3pt,inner ysep=2pt]
-    at (1.92,1.72) {$\text{输出 }s$};
+  \node[flowtext,inner xsep=3pt,inner ysep=2pt]
+    at (1.92,1.72) {$\text{输出}s$};
 
   \node[flowbox,rounded corners=0.16cm,line width=0.45pt,
         minimum width=1.20cm,minimum height=0.72cm] (finish) at (1.92,0.40) {结束};
@@ -56,14 +56,11 @@
   \draw[line width=0.45pt] (init.south) -- (1.92,5.92);
   \draw[->,line width=0.45pt] (1.92,5.92) -- (calc.north);
   \draw[->,line width=0.45pt] (calc.south) -- (decision.north);
-  \draw[->,line width=0.45pt] (decision.south) -- (1.92,2.08);
+  \draw[->,line width=0.45pt] (decision.south) -- node[flowtext,right=2pt] {是} (1.92,2.08);
   \draw[->,line width=0.45pt] (1.92,1.36) -- (finish.north);
 
   % No branch: decision -> increment -> the rational-update process.
-  \draw[->,line width=0.45pt] (decision.east) -- (4.85,3.11) -- (increment.south);
+  \draw[->,line width=0.45pt] (decision.east) -- node[flowtext,above=2pt] {否} (4.85,3.11) -- (increment.south);
   \draw[->,line width=0.45pt] (increment.north) -- (4.85,5.92) -- (1.92,5.92);
 
-  % Branch labels are offset from connectors, as in the source.
-  \node[anchor=west,text centered,inner xsep=1pt,inner ysep=1pt] at (3.43,3.50) {否};
-  \node[anchor=west,text centered,inner xsep=1pt,inner ysep=1pt] at (2.05,2.45) {是};
 \end{tikzpicture}
