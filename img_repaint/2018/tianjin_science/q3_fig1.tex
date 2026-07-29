@@ -1,0 +1,72 @@
+% Source PDF: source/普通高考/2018/2018天津理.pdf, page 1 (question 3).
+% PDF embedded-bitmap attempt: pdfimages -list found no image objects; the flowchart is vector line art.
+% Original comparison crop: tmp/redraw_flowchart_2018_tianjin_science/recheck_source/q3_original_recheck.png,
+% cropped from a no-grid 300 dpi page render after grid100 localization.
+% Elements: rounded start/end terminals, input/output parallelograms, initialization and
+% T-update rectangles, the i=i+1 diamond, the two decision diamonds, directed connectors,
+% and 是/否 labels.
+% Relations (directed edges): 开始→输入 N→i=2,T=0→N/i 是整数?;
+% (是)→T=T+1→merge→i=i+1→i>=5; (否 at first decision)→merge;
+% (否 at i>=5)→loop-back→N/i 是整数?; (是 at i>=5)→输出 T→结束.
+% This is a schematic flowchart, not a scale drawing.
+% solid segments: every box/diamond outline and connector; dashed segments: none.
+% labels: every node has explicit zero paragraph indent and centered text; each
+% text bbox is checked against its box center. 是/否 labels stay beside the
+% corresponding branches and clear of arrow shafts and diamond borders.
+
+\begin{tikzpicture}[
+    >=Stealth,
+    line width=0.45pt,
+    line cap=round,
+    line join=round,
+    font=\normalsize,
+    flowbox/.style={draw, anchor=center, minimum height=0.58cm, inner sep=0.6pt, align=center,
+        execute at begin node={\setlength{\parindent}{0pt}}},
+    terminal/.style={flowbox, rounded corners=0.18cm, minimum width=1.25cm},
+    io/.style={flowbox, trapezium, trapezium left angle=72, trapezium right angle=108},
+    process/.style={flowbox},
+    decision/.style={flowbox, diamond, aspect=4.0, inner sep=0pt},
+]
+    % Clean schematic coordinates preserve the source topology and relative layout.
+    \node[terminal] (start) at (0,9.10) {开始};
+    \node[io, minimum width=2.35cm, minimum height=0.68cm] (input) at (0,7.90)
+        {输入 \(N\)};
+    \node[process, minimum width=3.20cm, minimum height=0.68cm] (init) at (0,6.70)
+        {\(i=2,\ T=0\)};
+    \node[decision, minimum width=6.15cm, minimum height=1.32cm] (divisible) at (0,5.10)
+        {\(\dfrac{N}{i}\) 是整数?};
+    \node[process, minimum width=2.35cm, minimum height=0.68cm] (count) at (0,3.65)
+        {\(T=T+1\)};
+    % The source uses a diamond decision-style node for i=i+1 (not a rectangle).
+    \node[decision, minimum width=3.10cm, minimum height=0.88cm] (increment) at (0,2.25)
+        {\(i=i+1\)};
+    \node[decision, minimum width=3.10cm, minimum height=0.88cm] (limit) at (0,0.95)
+        {\(i\geq5\)};
+    \node[io, minimum width=2.10cm, minimum height=0.68cm] (output) at (0,-0.35)
+        {输出 \(T\)};
+    \node[terminal] (finish) at (0,-1.50) {结束};
+
+    % Main downward flow.
+    \draw[->] (start.south) -- (input.north);
+    \draw[->] (input.south) -- (init.north);
+    \draw[->] (init.south) -- (divisible.north);
+    \draw[->] (divisible.south) -- node[right=2pt] {是} (count.north);
+    \coordinate (merge) at (0,3.05);
+    \draw (count.south) -- (merge);
+    \draw[->] (merge) -- (increment.north);
+    \draw[->] (increment.south) -- (limit.north);
+    \draw[->] (limit.south) -- node[right=2pt] {是} (output.north);
+    \draw[->] (output.south) -- (finish.north);
+
+    % First decision's 否 branch bypasses T=T+1 and joins above i=i+1.
+    \coordinate (right-branch) at (3.65,5.10);
+    \coordinate (right-merge) at (3.65,3.05);
+    \draw[->] (divisible.east) -- (right-branch) -- (right-merge) -- (merge);
+    \node[anchor=south west, inner sep=1pt] at (3.20,5.28) {否};
+
+    % i>=5 的否 branch returns to the top of the first decision.
+    \coordinate (loop-left) at (-3.65,0.95);
+    \coordinate (loop-top) at (-3.65,5.95);
+    \draw[->] (limit.west) -- (loop-left) -- (loop-top) -- (0,5.95) -- (divisible.north);
+    \node[anchor=south east, inner sep=1pt] at (-1.25,1.13) {否};
+\end{tikzpicture}

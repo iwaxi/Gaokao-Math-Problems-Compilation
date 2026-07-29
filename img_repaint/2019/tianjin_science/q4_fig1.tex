@@ -1,0 +1,63 @@
+% Source: source/普通高考/2019/2019天津理.pdf, page 1, question 4.
+% Flowchart elements: rounded start/end, initialization/update/output rectangles,
+% two decision diamonds, one slanted output parallelogram, branch labels and arrows.
+% Relations: the even branch computes j=i/2 then S=S+i*2^j; the odd branch
+% computes S=S+i; both join before i=i+1, and i<4 loops to the parity test.
+% solid segments: all box outlines and branch connectors listed above.
+% dashed segments: none; labels 是/否 are attached to the corresponding branches.
+% Layout follows the source flowchart's centered vertical spine and left return loop.
+\begin{tikzpicture}[
+    x=0.35cm,
+    y=0.82cm,
+    flowbox/.style={draw, anchor=center, text centered, line width=0.6pt,
+        inner xsep=4pt, inner ysep=2.5pt,
+        execute at begin node={\setlength{\parindent}{0pt}}},
+    flowarrow/.style={-{Stealth[length=3pt,width=2.4pt]}, line width=0.6pt},
+    branchlabel/.style={anchor=center, text centered, inner sep=1pt, font=\normalsize,
+        execute at begin node={\setlength{\parindent}{0pt}}},
+]
+    % Node geometry is a schematic reconstruction of the vector flowchart.
+    \node[flowbox, rounded corners=4pt, minimum width=1.65cm, minimum height=0.72cm]
+        (start) at (0,0) {开始};
+    \node[flowbox, minimum width=3.00cm, minimum height=0.72cm]
+        (init) at (0,-1.55) {$i=1,\ S=0$};
+    \node[flowbox, diamond, aspect=3.2, minimum width=4.40cm, minimum height=1.15cm]
+        (parity) at (0,-3.25) {$i\text{ 为偶数?}$};
+    \node[flowbox, minimum width=1.60cm, minimum height=1.12cm]
+        (half) at (0,-5.10) {$j=\dfrac{i}{2}$};
+    \node[flowbox, minimum width=3.40cm, minimum height=0.72cm]
+        (pow) at (0,-6.75) {$S=S+i\cdot 2^j$};
+    \node[flowbox, minimum width=2.25cm, minimum height=0.72cm]
+        (odd) at (7.00,-5.40) {$S=S+i$};
+    \coordinate (join) at (0,-7.65);
+    \node[flowbox, minimum width=2.85cm, minimum height=0.72cm]
+        (inc) at (0,-8.50) {$i=i+1$};
+    \node[flowbox, diamond, aspect=3.2, minimum width=3.75cm, minimum height=1.10cm]
+        (stoptest) at (0,-10.05) {$i\geq 4?$};
+    \node[flowbox, trapezium, trapezium left angle=70, trapezium right angle=110,
+        minimum width=2.40cm, minimum height=0.80cm]
+        (output) at (0,-11.70) {输出 $S$};
+    \node[flowbox, rounded corners=4pt, minimum width=1.65cm, minimum height=0.72cm]
+        (finish) at (0,-13.30) {结束};
+
+    % Main vertical spine and the two parity branches.
+    \draw[flowarrow] (start.south) -- (init.north);
+    \draw[flowarrow] (init.south) -- (parity.north);
+    \draw[flowarrow] (parity.south) -- (half.north);
+    \node[branchlabel, anchor=west] at (0.30,-4.18) {是};
+    \draw[flowarrow] (half.south) -- (pow.north);
+    \draw[flowarrow] (parity.east) -- (7.00,-3.25) -- (7.00,-5.01) -- (odd.north);
+    \node[branchlabel, anchor=west] at (4.55,-2.78) {否};
+    \draw (pow.south) -- (join);
+    \draw[flowarrow] (odd.south) -- (7.00,-7.65) -- (join);
+    \draw[flowarrow] (join) -- (inc.north);
+
+    % Update, loop test, and return edge.
+    \draw[flowarrow] (inc.south) -- (stoptest.north);
+    \draw[flowarrow] (stoptest.south) -- (output.north);
+    \node[branchlabel, anchor=west] at (0.28,-10.85) {是};
+    \draw[flowarrow] (output.south) -- (finish.north);
+    \draw[flowarrow] (stoptest.west) -- (-5.20,-10.05) -- (-5.20,-2.65)
+        -- (0,-2.65);
+    \node[branchlabel, anchor=west] at (-5.00,-9.58) {否};
+\end{tikzpicture}

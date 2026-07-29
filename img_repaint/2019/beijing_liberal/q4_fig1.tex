@@ -1,0 +1,69 @@
+% Source PDF: source/普通高考/2019/2019北京文.pdf, page 1, question 4.
+% pdfimages -list found no embedded images; the program flowchart is vector artwork.
+% Grid evidence: tmp/redraw_flowchart_2019_beijing_liberal/grids/p1_grid100.jpg and
+% tmp/redraw_flowchart_2019_beijing_liberal/grids/q4_block_grid50.jpg.  The
+% comparison original side is cropped from the no-grid page render.
+% Elements: start/end rounded terminals; initialization and update rectangular
+% process nodes; the rational-update process node; one diamond decision node;
+% one output parallelogram; and the Chinese branch labels 是/否.
+% Node-to-edge truth from the source: 开始 -> k=1,s=1 -> s=2s^2/(3s-2)
+% -> k>=3?; yes -> 输出s -> 结束; no -> k=k+1 -> back to the
+% rational-update process.  No other connecting segments are present.
+% solid segments: all box/diamond/parallelogram outlines and directed connectors.
+% dashed segments: none.  Labels are centered in their nodes; branch labels
+% sit beside the corresponding outgoing connector without touching a line.
+
+\begin{tikzpicture}[x=1cm,y=1.023cm,>=Stealth,baseline,
+  every node/.style={text centered,anchor=center,
+    execute at begin node=\setlength{\parindent}{0pt}},
+  flowbox/.style={draw,text centered,anchor=center,
+    inner xsep=3pt,inner ysep=2pt}]
+  % Source-proportional bounding box: 6.0 cm x 8.6 cm, with restrained white margins.
+  \path[use as bounding box] (0,0) rectangle (6,8.6);
+
+  % Node positions and compact dimensions follow the source flowchart topology.
+  \node[flowbox,rounded corners=0.16cm,line width=0.45pt,
+        minimum width=1.20cm,minimum height=0.72cm] (start) at (1.92,8.06) {开始};
+  \node[flowbox,line width=0.45pt,
+        minimum width=2.72cm,minimum height=0.70cm] (init) at (1.92,6.75)
+        {$k=1,\ s=1$};
+  \node[flowbox,line width=0.45pt,
+        minimum width=2.43cm,minimum height=1.29cm] (calc) at (1.92,4.80)
+        {$\displaystyle s=\frac{2s^2}{3s-2}$};
+  \node[flowbox,line width=0.45pt,diamond,aspect=3.8,
+        minimum width=3.40cm,minimum height=0.87cm] (decision) at (1.92,3.11)
+        {$k\geq 3?$};
+  \node[flowbox,line width=0.45pt,
+        minimum width=2.18cm,minimum height=0.66cm] (increment) at (4.85,4.80)
+        {$k=k+1$};
+
+  % The source output node is a parallelogram, not a generic trapezoid.
+  \coordinate (out-tl) at (1.14,2.08);
+  \coordinate (out-tr) at (2.95,2.08);
+  \coordinate (out-br) at (2.69,1.36);
+  \coordinate (out-bl) at (0.88,1.36);
+  \draw[line width=0.45pt] (out-tl) -- (out-tr) -- (out-br) -- (out-bl) -- cycle;
+  \node[text centered,anchor=center,inner xsep=3pt,inner ysep=2pt]
+    at (1.92,1.72) {$\text{输出 }s$};
+
+  \node[flowbox,rounded corners=0.16cm,line width=0.45pt,
+        minimum width=1.20cm,minimum height=0.72cm] (finish) at (1.92,0.40) {结束};
+
+  % Directed edges, matching the source one-for-one.
+  \draw[->,line width=0.45pt] (start.south) -- (init.north);
+  % The return arrow joins the main trunk first; only the separate trunk
+  % segment carries the downward arrow into the calculation node.
+  \draw[line width=0.45pt] (init.south) -- (1.92,5.92);
+  \draw[->,line width=0.45pt] (1.92,5.92) -- (calc.north);
+  \draw[->,line width=0.45pt] (calc.south) -- (decision.north);
+  \draw[->,line width=0.45pt] (decision.south) -- (1.92,2.08);
+  \draw[->,line width=0.45pt] (1.92,1.36) -- (finish.north);
+
+  % No branch: decision -> increment -> the rational-update process.
+  \draw[->,line width=0.45pt] (decision.east) -- (4.85,3.11) -- (increment.south);
+  \draw[->,line width=0.45pt] (increment.north) -- (4.85,5.92) -- (1.92,5.92);
+
+  % Branch labels are offset from connectors, as in the source.
+  \node[anchor=west,text centered,inner xsep=1pt,inner ysep=1pt] at (3.43,3.50) {否};
+  \node[anchor=west,text centered,inner xsep=1pt,inner ysep=1pt] at (2.05,2.45) {是};
+\end{tikzpicture}
