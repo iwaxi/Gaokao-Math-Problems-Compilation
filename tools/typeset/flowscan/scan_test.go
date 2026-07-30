@@ -51,8 +51,8 @@ func TestBaselineFixtureReportsGeometryHardErrors(t *testing.T) {
 	if got := countCategory(result.Issues, "flow_short_final_segment"); got == 0 || !hasMeasureNear(result.Issues, "flow_short_final_segment", 0.3) {
 		t.Fatalf("short-final hits = %d, want measure≈0.3; issues=%#v", got, result.Issues)
 	}
-	if got := countCategory(result.Issues, "flow_arrow_at_shared_junction"); got == 0 || !hasMeasureNear(result.Issues, "flow_arrow_at_shared_junction", 0) {
-		t.Fatalf("junction hits = %d, want measure≈0; issues=%#v", got, result.Issues)
+	if got := countCategory(result.Issues, "flow_arrow_at_shared_junction"); got != 0 {
+		t.Fatalf("shared-junction proximity hits = %d, want none; issues=%#v", got, result.Issues)
 	}
 }
 
@@ -63,10 +63,8 @@ func TestRevisedFixturePasses(t *testing.T) {
 \node[draw,rectangle,minimum width=.68cm,minimum height=.68cm] (sum) at (0,-2.40) {处理};
 \node[draw,rectangle,minimum width=.68cm,minimum height=.74cm] (output) at (2.80,-5.42) {结束};
 \coordinate (loopStart) at (-1.80,-1.74);
-\coordinate (loopTip) at (-1.05,-1.74);
 \node[draw,rectangle,minimum width=.68cm,minimum height=.68cm] (test) at (0,-4.62) {判断};
-\draw[->] (loopStart)--(loopTip);
-\draw (loopTip)--(merge);
+\draw[->] (loopStart)--(merge);
 \draw[->] (merge)--(sum.north);
 \draw[->] (test.east)--(2.80,-4.62)--(output.north);
 \end{tikzpicture}`
@@ -87,7 +85,27 @@ func TestMultipleArrowheadsAtJunction(t *testing.T) {
 \end{tikzpicture}`
 	result := scanSource("fixture.tex", src)
 	if got := countCategory(result.Issues, "flow_multiple_arrowheads_at_junction"); got == 0 {
-		t.Fatalf("multiple-arrow hits = %d, want at least one; issues=%#v", got, result.Issues)
+		t.Fatalf("multiple-arrow review = %d, want at least one; issues=%#v", got, result.Issues)
+	}
+	if hard := result.HardErrors(); len(hard) != 0 {
+		t.Fatalf("hard errors=%#v, want multi-direction review-only; all issues=%#v", hard, result.Issues)
+	}
+}
+
+func TestSameDirectionMultipleArrowheadsAtJunctionAreHard(t *testing.T) {
+	src := `\begin{tikzpicture}
+\node (a) at (-2,0) {开始};\node (b) at (-1,0) {处理};
+\coordinate (merge) at (0,0);
+\node (end) at (0,-1) {结束};
+\draw[->] (a)--(merge);
+\draw[->] (b)--(merge);
+\end{tikzpicture}`
+	result := scanSource("fixture.tex", src)
+	if got := countCategory(result.Issues, "flow_multiple_arrowheads_at_junction"); got == 0 {
+		t.Fatalf("same-direction multiple-arrow hits=%d, want one; issues=%#v", got, result.Issues)
+	}
+	if hard := result.HardErrors(); len(hard) == 0 {
+		t.Fatalf("hard errors=%#v, want duplicate-arrow hard error", hard)
 	}
 }
 
@@ -186,22 +204,104 @@ func TestPathReferencedNodeExcludedFromClearance(t *testing.T) {
 	}
 }
 
-func TestArrowTipNearSharedJunctionThreshold(t *testing.T) {
-	makeSrc := func(tip string) string {
-		return `\begin{tikzpicture}
+func TestArrowTipSharedJunctionProximityAloneIsNotHard(t *testing.T) {
+	src := `\begin{tikzpicture}
 \node (s) at (-1,0) {开始};\node (e) at (2,0) {结束};
 \coordinate (j) at (0,0);\coordinate (c) at (0,1);\coordinate (d) at (0,-1);
-\draw[->] (s)--(` + tip + `);\draw (` + tip + `)--(j);
+\draw[->] (s)--(0.2,0);
 \draw (j)--(c);\draw (j)--(d);
 \end{tikzpicture}`
+	result := scanSource("fixture.tex", src)
+	if got := countCategory(result.Issues, "flow_arrow_at_shared_junction"); got != 0 {
+		t.Fatalf("shared-junction proximity hits=%d, want none; issues=%#v", got, result.Issues)
 	}
-	near := scanSource("fixture.tex", makeSrc("(0.2,0)"))
-	if !hasMeasureNear(near.Issues, "flow_arrow_at_shared_junction", 2) {
-		t.Fatalf("near junction issues=%#v", near.Issues)
+}
+
+func TestArrowBeforeVisibleEndpointAcrossDrawsIsHard(t *testing.T) {
+	tests := map[string]string{
+		"named coordinate": `\begin{tikzpicture}
+\node (s) at (-1,0) {开始};\node (e) at (1,0) {结束};
+\coordinate (tip) at (0,0);
+\draw[->] (s)--(tip);
+\draw (tip)--(e);
+\end{tikzpicture}`,
+		"direct coordinate": `\begin{tikzpicture}
+\node (s) at (-1,0) {开始};\node (e) at (1,0) {结束};
+\draw[->] (s)--(0,0);
+\draw (0,0)--(e);
+\end{tikzpicture}`,
 	}
-	exact := scanSource("fixture.tex", makeSrc("(0.3,0)"))
-	if countCategory(exact.Issues, "flow_arrow_at_shared_junction") != 0 {
-		t.Fatalf("boundary issues=%#v", exact.Issues)
+	for name, src := range tests {
+		t.Run(name, func(t *testing.T) {
+			result := scanSource("fixture.tex", src)
+			if got := countCategory(result.Issues, "flow_arrow_before_visible_endpoint"); got == 0 {
+				t.Fatalf("arrow-before-endpoint hits=%d, want hard error; issues=%#v", got, result.Issues)
+			}
+			if hard := result.HardErrors(); len(hard) == 0 {
+				t.Fatalf("hard errors=%#v, want at least one", hard)
+			}
+		})
+	}
+}
+
+func TestArrowAtJunctionWithIndependentTrunkPasses(t *testing.T) {
+	src := `\begin{tikzpicture}
+\node (s) at (-1,0) {开始};\node (e) at (0,-1) {结束};
+\coordinate (merge) at (0,0);
+\draw[->] (s)--(merge);
+\draw[->] (merge)--(e);
+\draw (merge)--(0.8,0.4);
+\end{tikzpicture}`
+	result := scanSource("fixture.tex", src)
+	if hard := result.HardErrors(); len(hard) != 0 {
+		t.Fatalf("hard errors=%#v, want none; all issues=%#v", hard, result.Issues)
+	}
+}
+
+func TestArrowWithReverseCollinearContinuationIsNotSameDirectionHard(t *testing.T) {
+	src := `\begin{tikzpicture}
+\node (s) at (-1,0) {开始};\node (e) at (-2,0) {结束};
+\draw[->] (s)--(0,0);
+\draw (0,0)--(e);
+\end{tikzpicture}`
+	result := scanSource("fixture.tex", src)
+	if got := countCategory(result.Issues, "flow_arrow_before_visible_endpoint"); got != 0 {
+		t.Fatalf("reverse continuation hard/review hits=%d, want none; issues=%#v", got, result.Issues)
+	}
+	if hard := result.HardErrors(); len(hard) != 0 {
+		t.Fatalf("hard errors=%#v, want none; all issues=%#v", hard, result.Issues)
+	}
+}
+
+func TestArrowBeforeUnresolvedContinuationIsReview(t *testing.T) {
+	src := `\begin{tikzpicture}
+\node (s) at (-1,0) {开始};\node (e) at (1,0) {结束};
+\coordinate (tip) at (0,0);
+\draw[->] (s)--(tip);
+\draw (tip) to[bend left] (e);
+\end{tikzpicture}`
+	result := scanSource("fixture.tex", src)
+	if got := countCategory(result.Issues, "flow_arrow_before_visible_endpoint"); got == 0 {
+		t.Fatalf("arrow-before-endpoint review=%d, want one; issues=%#v", got, result.Issues)
+	}
+	if hard := result.HardErrors(); len(hard) != 0 {
+		t.Fatalf("hard errors=%#v, want review-only; all issues=%#v", hard, result.Issues)
+	}
+}
+
+func TestArrowTipInsideStraightPathIsReview(t *testing.T) {
+	src := `\begin{tikzpicture}
+\node (s) at (-1,0) {开始};\node (e) at (1,0) {结束};
+\coordinate (tip) at (0,0);
+\draw[->] (s)--(tip);
+\draw (-1,0)--(1,0);
+\end{tikzpicture}`
+	result := scanSource("fixture.tex", src)
+	if got := countCategory(result.Issues, "flow_arrow_on_straight_path"); got == 0 {
+		t.Fatalf("straight-path reviews=%d, want one; issues=%#v", got, result.Issues)
+	}
+	if hard := result.HardErrors(); len(hard) != 0 {
+		t.Fatalf("hard errors=%#v, want review-only; all issues=%#v", hard, result.Issues)
 	}
 }
 

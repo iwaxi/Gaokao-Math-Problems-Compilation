@@ -42,13 +42,10 @@
   \draw[->] (acc.south) -- (test.north);
   \draw[->] (test.south) -- (out.north);
   \draw[->] (out.south) -- (stop.north);
-  % Put arrowheads just before the two process-box boundaries; the short
-  % unarrowed tails are the same connectors and keep the parser's clearance
-  % from treating a boundary point as a stray line.
-  \draw[->] (test.east) -- (5.40,6.05) -- (5.40,6.74);
-  \draw (5.40,6.74) -- (inc.south);
+  % The decision branch enters inc at its boundary; the return branch ends at
+  % the visible junction on the main trunk before acc.
+  \draw[->] (test.east) -- (5.40,6.05) -- (5.40,6.74) -- (inc.south);
   \draw[->] (inc.north) -- (5.40,8.40) -- (2.65,8.40);
-  \draw (2.65,8.40) -- (acc.north);
 
   \node[flowtext,inner sep=0pt] at (4.00,6.48) {N};
   \node[flowtext,inner sep=0pt] at (2.92,5.48) {Y};
