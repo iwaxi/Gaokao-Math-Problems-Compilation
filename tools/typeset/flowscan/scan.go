@@ -76,6 +76,8 @@ func scanFlowBlock(sourcePath, src string) ScanResult {
 	result.DrawCount = len(paths)
 	var segments []segment
 	var arrowTips []tip
+	var geometries []pathGeometry
+	var unresolvedPaths []collectedPath
 	for _, path := range paths {
 		path.path = sourcePath
 		if unsupportedPicture {
@@ -83,6 +85,7 @@ func scanFlowBlock(sourcePath, src string) ScanResult {
 			path.reason = "tikzpicture uses unsupported transform/scale geometry"
 		}
 		if path.unresolved {
+			unresolvedPaths = append(unresolvedPaths, path)
 			result.Issues = append(result.Issues, reviewIssue(path.path, path.line, "flow_unresolved_geometry", 0, path.reason))
 			continue
 		}
@@ -97,9 +100,11 @@ func scanFlowBlock(sourcePath, src string) ScanResult {
 			points = append(points, p)
 		}
 		if !ok || len(points) < 2 {
+			unresolvedPaths = append(unresolvedPaths, path)
 			result.Issues = append(result.Issues, reviewIssue(path.path, path.line, "flow_unresolved_geometry", 0, "path contains an unresolved coordinate"))
 			continue
 		}
+		geometries = append(geometries, pathGeometry{path: path, points: points})
 		refs := pathNodeRefs(path.exprs, nodes)
 		for i := 0; i+1 < len(points); i++ {
 			segments = append(segments, segment{a: points[i], b: points[i+1], path: path.path, line: path.line, endpointA: path.exprs[i], endpointB: path.exprs[i+1], nodeRefs: refs})
@@ -112,7 +117,7 @@ func scanFlowBlock(sourcePath, src string) ScanResult {
 					result.Issues = append(result.Issues, Issue{Severity: SeverityHard, Category: "flow_short_final_segment", Path: path.path, Line: path.line, MeasureMM: measure, Text: fmt.Sprintf("final arrow segment is %.3f mm; minimum is 3.0 mm", measure)})
 				}
 			}
-			arrowTips = append(arrowTips, tip{p: last, path: path.path, line: path.line})
+			arrowTips = append(arrowTips, tip{p: last, prev: points[len(points)-2], expr: path.exprs[len(path.exprs)-1], path: path.path, line: path.line})
 		}
 	}
 
@@ -131,28 +136,60 @@ func scanFlowBlock(sourcePath, src string) ScanResult {
 		}
 	}
 
-	// A tip within 3 mm of a graph junction (degree >= 3) is a shared-junction risk.
-	junctions := graphJunctions(segments, nodes)
+	// An arrowhead must remain at the end of its visible directed path. A
+	// same-line continuation in the same direction in a separate draw is
+	// therefore a hard error; a turn or orthogonal branch is independent.
 	for _, at := range arrowTips {
-		best := math.Inf(1)
-		for _, j := range junctions {
-			best = math.Min(best, distance(at.p, j))
+		for _, geometry := range geometries {
+			if geometry.path.arrow || len(geometry.points) < 2 || !samePoint(geometry.points[0], at.p) {
+				continue
+			}
+			continuation := geometry.points[1]
+			if distance(at.p, continuation) <= 1e-9 || !collinear(at.prev, at.p, continuation) || !sameDirection(at.prev, at.p, continuation) {
+				continue
+			}
+			measure := distance(at.p, continuation)
+			result.Issues = append(result.Issues, Issue{Severity: SeverityHard, Category: "flow_arrow_before_visible_endpoint", Path: geometry.path.path, Line: geometry.path.line, MeasureMM: measure, Text: fmt.Sprintf("plain continuation starts at arrow tip and extends %.3f mm on the same line", measure)})
 		}
-		if best < 3.0-1e-7 {
-			result.Issues = append(result.Issues, Issue{Severity: SeverityHard, Category: "flow_arrow_at_shared_junction", Path: at.path, Line: at.line, MeasureMM: best, Text: fmt.Sprintf("arrow tip is %.3f mm from a degree-3 shared junction", best)})
+		for _, seg := range segments {
+			if samePoint(seg.a, at.p) || samePoint(seg.b, at.p) || !pointOnSegment(at.p, seg.a, seg.b) || !collinear(seg.a, at.p, seg.b) {
+				continue
+			}
+			measure := math.Min(distance(at.p, seg.a), distance(at.p, seg.b))
+			result.Issues = append(result.Issues, reviewIssue(seg.path, seg.line, "flow_arrow_on_straight_path", measure, fmt.Sprintf("arrow tip lies %.3f mm inside another straight path", measure)))
+		}
+	}
+
+	// Unsupported geometry cannot be measured, but a matching terminal
+	// coordinate still gives a useful review signal instead of silently
+	// dropping the cross-draw check.
+	for _, at := range arrowTips {
+		for _, path := range unresolvedPaths {
+			if path.arrow || len(path.exprs) < 2 || !sameCoordinateExpr(path.exprs[0], at.expr, at.p, nodes, coords, scaleX, scaleY) {
+				continue
+			}
+			result.Issues = append(result.Issues, reviewIssue(path.path, path.line, "flow_arrow_before_visible_endpoint", 0, "plain continuation starts at an arrow tip, but its geometry is unresolved"))
 		}
 	}
 
 	// Count distinct arrow tips at each parsed intersection.
 	for i := range arrowTips {
 		count := 1
+		sameDirectionArrow := false
 		for j := i + 1; j < len(arrowTips); j++ {
 			if distance(arrowTips[i].p, arrowTips[j].p) < 1e-6 {
 				count++
+				if sameIncomingDirection(arrowTips[i].prev, arrowTips[i].p, arrowTips[j].prev) {
+					sameDirectionArrow = true
+				}
 			}
 		}
 		if count > 1 {
-			result.Issues = append(result.Issues, Issue{Severity: SeverityHard, Category: "flow_multiple_arrowheads_at_junction", Path: arrowTips[i].path, Line: arrowTips[i].line, MeasureMM: 0, Text: fmt.Sprintf("%d arrowheads terminate at one parsed junction", count)})
+			severity := SeverityReview
+			if sameDirectionArrow {
+				severity = SeverityHard
+			}
+			result.Issues = append(result.Issues, Issue{Severity: severity, Category: "flow_multiple_arrowheads_at_junction", Path: arrowTips[i].path, Line: arrowTips[i].line, MeasureMM: 0, Text: fmt.Sprintf("%d arrowheads terminate at one parsed junction", count)})
 		}
 	}
 	result.Issues = dedupeIssues(result.Issues)
@@ -186,8 +223,14 @@ type segment struct {
 }
 type tip struct {
 	p    Point
+	prev Point
+	expr string
 	path string
 	line int
+}
+type pathGeometry struct {
+	path   collectedPath
+	points []Point
 }
 type collectedPath struct {
 	path, reason string
@@ -521,6 +564,28 @@ func arrowSyntax(s string) bool {
 
 func nonCollinear(a, b, c Point) bool {
 	return math.Abs((b.x-a.x)*(c.y-b.y)-(b.y-a.y)*(c.x-b.x)) > 1e-9
+}
+
+func collinear(a, b, c Point) bool {
+	return math.Abs((b.x-a.x)*(c.y-b.y)-(b.y-a.y)*(c.x-b.x)) <= 1e-9
+}
+
+func sameDirection(a, b, c Point) bool {
+	return (b.x-a.x)*(c.x-b.x)+(b.y-a.y)*(c.y-b.y) > 1e-9
+}
+
+func sameIncomingDirection(prevA, tip, prevB Point) bool {
+	ax, ay := tip.x-prevA.x, tip.y-prevA.y
+	bx, by := tip.x-prevB.x, tip.y-prevB.y
+	return math.Abs(ax*by-ay*bx) <= 1e-9 && ax*bx+ay*by > 1e-9
+}
+
+func sameCoordinateExpr(a, b string, p Point, nodes map[string]nodeInfo, coords map[string]Point, sx, sy float64) bool {
+	if strings.TrimSpace(a) == strings.TrimSpace(b) {
+		return true
+	}
+	q, ok := resolvePoint(a, nodes, coords, sx, sy)
+	return ok && samePoint(q, p)
 }
 
 func graphJunctions(segments []segment, nodes map[string]nodeInfo) []Point {
