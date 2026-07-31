@@ -58,6 +58,7 @@ func ColdCommands(cfg ColdConfig) ([][]string, error) {
 	}
 	xelatex := []string{
 		"xelatex",
+		"-synctex=1",
 		`-cnf-line=main_memory=8000000`,
 		`-cnf-line=extra_mem_top=10000000`,
 	}
@@ -86,14 +87,14 @@ func ColdCommands(cfg ColdConfig) ([][]string, error) {
 		append(append([]string(nil), xelatex...), cfg.Entry),
 	}
 	if !cfg.DirectPDF {
-		conversion := []string{"xdvipdfmx", "-E"}
+		conversion := []string{filepath.Join(cfg.RepoRoot, "tools", "answerbuild", "atomic-xdvipdfmx"), "-E"}
 		if cfg.CompressionLevel != nil {
 			if *cfg.CompressionLevel < 0 || *cfg.CompressionLevel > 9 {
 				return nil, fmt.Errorf("compression level must be between 0 and 9")
 			}
 			conversion = append(conversion, "-z", strconv.Itoa(*cfg.CompressionLevel))
 		}
-		conversion = append(conversion, "-o", filepath.Join(out, cfg.JobName+".pdf"), filepath.Join(out, cfg.JobName+".xdv"))
+		conversion = append(conversion, filepath.Join(out, cfg.JobName+".xdv"), filepath.Join(out, cfg.JobName+".pdf"))
 		commands = append(commands, conversion)
 	}
 	return commands, nil
