@@ -21,9 +21,9 @@ func TestColdCommandsUseTwoXeLaTeXPassesAndOneConversion(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := [][]string{
-		{"xelatex", `-cnf-line=main_memory=8000000`, `-cnf-line=extra_mem_top=10000000`, "-no-pdf", "-interaction=batchmode", "-halt-on-error", "-jobname=answer-cold", "-output-directory=" + out, "Compilation-answer.tex"},
-		{"xelatex", `-cnf-line=main_memory=8000000`, `-cnf-line=extra_mem_top=10000000`, "-no-pdf", "-interaction=batchmode", "-halt-on-error", "-jobname=answer-cold", "-output-directory=" + out, "Compilation-answer.tex"},
-		{"xdvipdfmx", "-E", "-o", filepath.Join(out, "answer-cold.pdf"), filepath.Join(out, "answer-cold.xdv")},
+		{"xelatex", "-synctex=1", `-cnf-line=main_memory=8000000`, `-cnf-line=extra_mem_top=10000000`, "-no-pdf", "-interaction=batchmode", "-halt-on-error", "-jobname=answer-cold", "-output-directory=" + out, "Compilation-answer.tex"},
+		{"xelatex", "-synctex=1", `-cnf-line=main_memory=8000000`, `-cnf-line=extra_mem_top=10000000`, "-no-pdf", "-interaction=batchmode", "-halt-on-error", "-jobname=answer-cold", "-output-directory=" + out, "Compilation-answer.tex"},
+		{filepath.Join(repo, "tools", "answerbuild", "atomic-xdvipdfmx"), "-E", filepath.Join(out, "answer-cold.xdv"), filepath.Join(out, "answer-cold.pdf")},
 	}
 	if !reflect.DeepEqual(commands, want) {
 		t.Fatalf("commands = %#v, want %#v", commands, want)
@@ -51,6 +51,35 @@ func TestDirectPDFCommandsConvertOnBothXeLaTeXPasses(t *testing.T) {
 			if argument == "-no-pdf" {
 				t.Fatalf("direct PDF command contains -no-pdf: %v", command)
 			}
+		}
+	}
+}
+
+func TestColdCommandsEnableSyncTeXOnBothXeLaTeXPasses(t *testing.T) {
+	repo := t.TempDir()
+	out := filepath.Join(repo, "tmp", "answerbuild", "synctex")
+	commands, err := ColdCommands(ColdConfig{
+		RepoRoot: repo,
+		OutDir:   out,
+		JobName:  "answer-synctex",
+		Entry:    "Compilation-answer.tex",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(commands) < 2 {
+		t.Fatalf("command count = %d, want at least two XeLaTeX passes", len(commands))
+	}
+	for pass, command := range commands[:2] {
+		found := false
+		for _, argument := range command {
+			if argument == "-synctex=1" {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("XeLaTeX pass %d omitted -synctex=1: %v", pass+1, command)
 		}
 	}
 }
