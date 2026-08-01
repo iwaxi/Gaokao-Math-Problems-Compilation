@@ -61,6 +61,7 @@
 
   % No branch: decision -> increment -> the rational-update process.
   \draw[->,line width=0.45pt] (decision.east) -- node[flowtext,above=2pt] {否} (4.85,3.11) -- (increment.south);
-  \draw[->,line width=0.45pt] (increment.north) -- (4.85,5.92) -- (1.92,5.92);
+  \draw[->,line width=0.45pt] (increment.north) -- (4.85,5.92);
+  \draw[->,line width=0.45pt] (4.85,5.92) -- (1.92,5.92);
 
 \end{tikzpicture}
