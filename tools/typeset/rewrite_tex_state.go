@@ -61,6 +61,7 @@ type specialPunctuationAmbiguity struct {
 }
 
 var shanghaiChapterRe = regexp.MustCompile(`\\chapter\{([0-9]{4})年上海卷（秋(文|理)?）\}`)
+var proseASCIIStopSpacingRe = regexp.MustCompile(`\\\)[ \t]+\.`)
 
 var enableTitles bool
 var enableLabels bool
@@ -76,12 +77,18 @@ var onlyChineseFullStops bool
 var onlySpecialPunctuation bool
 var onlySpecialTextPunctuation bool
 var onlySpecialIntervalLists bool
+var onlyASCIIStopSpacing bool
+var onlyStandaloneConnectors bool
+var onlyDisplayOrphanFix bool
 
 func main() {
 	root := flag.String("root", "content", "content root or a single TeX file")
 	write := flag.Bool("write", false, "write changes to files")
 	optionalOnly := flag.Bool("optional-labels-only", false, "rewrite optional A/B/C/D labels or optionlist blocks into separate problems")
 	specialPunctuationOnly := flag.Bool("special-punctuation-only", false, "rewrite only deterministic special punctuation cases")
+	asciiStopSpacingOnly := flag.Bool("ascii-stop-spacing-only", false, "rewrite only whitespace before prose ASCII periods")
+	standaloneConnectorsOnly := flag.Bool("standalone-connectors-only", false, "rewrite only standalone connectors before display/list blocks")
+	displayOrphanFixOnly := flag.Bool("display-orphan-fix-only", false, "delete isolated punctuation after display blocks and normalize inline punctuation spacing")
 	specialTextPunctuationOnly := flag.Bool("special-text-punctuation-only", false, "rewrite only text punctuation, excluding inline math object lists")
 	specialIntervalListsOnly := flag.Bool("special-interval-list-only", false, "rewrite only inline math interval lists")
 	specialPunctuationReport := flag.String("special-punctuation-report", "", "write skipped inline-math comma ambiguities as TSV")
@@ -111,6 +118,9 @@ func main() {
 	onlySpecialPunctuation = *specialPunctuationOnly
 	onlySpecialTextPunctuation = *specialTextPunctuationOnly
 	onlySpecialIntervalLists = *specialIntervalListsOnly
+	onlyASCIIStopSpacing = *asciiStopSpacingOnly
+	onlyStandaloneConnectors = *standaloneConnectorsOnly
+	onlyDisplayOrphanFix = *displayOrphanFixOnly
 	if *specialPunctuationReport != "" && !onlySpecialPunctuation && !onlySpecialTextPunctuation && !onlySpecialIntervalLists {
 		exitRewriteErr(fmt.Errorf("-special-punctuation-report requires a special punctuation only mode"))
 	}
@@ -214,6 +224,15 @@ func collectRewriteFiles(root string) ([]string, error) {
 }
 
 func rewriteFile(path string, input string) (string, []rewriteChange) {
+	if onlyASCIIStopSpacing {
+		return rewriteProseASCIIStopSpacing(path, input)
+	}
+	if onlyStandaloneConnectors {
+		return rewriteStandaloneConnectorParagraphsWithChanges(path, input)
+	}
+	if onlyDisplayOrphanFix {
+		return rewriteDisplayOrphanFix(path, input)
+	}
 	if onlySpecialPunctuation {
 		return rewriteSpecialPunctuationFile(path, input)
 	}
@@ -336,6 +355,7 @@ func rewriteFile(path string, input string) (string, []rewriteChange) {
 	}
 
 	rewrittenOutput := out.String()
+	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteStandaloneConnectorParagraphs, "standalone_connector_paragraph", "standalone connector before display/list", "connector joined to preceding prose paragraph", &changes)
 	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteProblemDisplayMath, "problem_display_math", "display math in problem stem", "inline math in problem stem", &changes)
 	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteCircleListTrailingQuestions, "circlelist_trailing_question", "trailing question inside circlelist item", "trailing question after circlelist", &changes)
 	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteStandaloneSubquestionBlocks, "standalone_subquestion_block", "standalone （1）/（2） subquestion lines", "enumerate subquestion block", &changes)
@@ -353,7 +373,49 @@ func rewriteFile(path string, input string) (string, []rewriteChange) {
 	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteOptionalLabelBlocks, "optional_label_block", "optional A/B/C/D labels", "separate problems", &changes)
 	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteExamOrganizationLines, "exam_organization_line", "exam organization line", "removed exam organization line", &changes)
 	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, rewriteEnvironmentSpacing, "environment_spacing", "adjacent environments", "blank line between environments", &changes)
+	rewrittenOutput = recordRewriteStage(path, rewrittenOutput, func(input string) string {
+		rewritten, _ := rewriteProseASCIIStopSpacing(path, input)
+		return rewritten
+	}, "ascii_stop_spacing", "space before prose ASCII period", "no breakable space before prose ASCII period", &changes)
 	return rewrittenOutput, changes
+}
+
+// rewriteProseASCIIStopSpacing removes only whitespace between an inline-math
+// closing delimiter and a prose ASCII period.  The pattern is deliberately
+// narrow: decimal points, URLs, image paths, command arguments, math content,
+// and comments do not contain the closing-delimiter boundary and remain
+// untouched.  A line-level change report keeps the normal rewrite audit
+// format while allowing callers to apply this deterministic normalization.
+func rewriteProseASCIIStopSpacing(path, input string) (string, []rewriteChange) {
+	lines := strings.SplitAfter(input, "\n")
+	var out strings.Builder
+	var changes []rewriteChange
+	for i, lineWithNL := range lines {
+		line, suffix := splitRewriteLineEnding(lineWithNL)
+		comment := strings.IndexByte(line, '%')
+		if comment >= 0 && isEscaped(line, comment) {
+			comment = -1
+		}
+		code := line
+		commentText := ""
+		if comment >= 0 {
+			code, commentText = line[:comment], line[comment:]
+		}
+		rewrittenCode := proseASCIIStopSpacingRe.ReplaceAllString(code, `\).`)
+		rewritten := rewrittenCode + commentText
+		if rewritten != line {
+			changes = append(changes, rewriteChange{
+				kind:   "ascii_stop_spacing",
+				path:   path,
+				line:   i + 1,
+				before: line,
+				after:  rewritten,
+			})
+		}
+		out.WriteString(rewritten)
+		out.WriteString(suffix)
+	}
+	return out.String(), changes
 }
 
 // rewriteSpecialPunctuationFile is the isolated deterministic pass used by
@@ -1969,6 +2031,388 @@ func rewriteProblemDisplayMath(input string) string {
 		return input
 	}
 	return strings.Join(out, "")
+}
+
+// rewriteStandaloneConnectorParagraphs removes the paragraph break before a
+// short connective that immediately introduces a display or list.  A blank
+// paragraph leaves words such as “则” or “因此” as a physical singleton line;
+// joining it to the preceding prose paragraph preserves the source wording
+// while giving TeX a normal line-breaking opportunity.  The rewrite is kept
+// deterministic and conservative: only exact connector lines and known block
+// starters are touched.
+func rewriteStandaloneConnectorParagraphs(input string) string {
+	rewritten, _ := rewriteStandaloneConnectorParagraphsWithChanges("", input)
+	return rewritten
+}
+
+func rewriteStandaloneConnectorParagraphsWithChanges(path, input string) (string, []rewriteChange) {
+	lines := strings.SplitAfter(input, "\n")
+	var out []string
+	var changes []rewriteChange
+	for i, lineWithNL := range lines {
+		line, suffix := splitRewriteLineEnding(lineWithNL)
+		trimmed := strings.TrimSpace(line)
+		if isStandaloneConnector(trimmed) && nextNonBlankStartsDisplayOrList(lines, i+1) {
+			blankEnd := len(out)
+			for blankEnd > 0 && isBlankLine(out[blankEnd-1]) {
+				blankEnd--
+			}
+			if blankEnd < len(out) && blankEnd > 0 && !connectorJoinBoundary(out[blankEnd-1]) {
+				before := strings.Join(out[blankEnd:], "") + line + suffix
+				out = out[:blankEnd]
+				changes = append(changes, rewriteChange{
+					kind:   "standalone_connector_paragraph",
+					path:   path,
+					line:   i + 1,
+					before: before,
+					after:  line + suffix,
+				})
+			}
+		}
+		out = append(out, line+suffix)
+	}
+	if len(changes) == 0 {
+		return input, nil
+	}
+	return strings.Join(out, ""), changes
+}
+
+func isStandaloneConnector(trimmed string) bool {
+	switch trimmed {
+	case "即", "故", "则", "而", "因此", "所以", "又", "从而", "于是", "且", "并且", "可得", "得",
+		"若", "记", "由", "因为", "因而", "设", "此时", "均有", "联立", "解", "解得", "整理得", "作差得", "又由", "于是有":
+		return true
+	default:
+		return false
+	}
+}
+
+func nextNonBlankStartsDisplayOrList(lines []string, start int) bool {
+	for i := start; i < len(lines); i++ {
+		trimmed := strings.TrimSpace(lines[i])
+		if trimmed == "" {
+			continue
+		}
+		if strings.HasPrefix(trimmed, `\[`) || strings.HasPrefix(trimmed, `\begin{equation`) ||
+			strings.HasPrefix(trimmed, `\begin{align`) || strings.HasPrefix(trimmed, `\begin{gather`) ||
+			strings.HasPrefix(trimmed, `\begin{multline`) || strings.HasPrefix(trimmed, `\begin{enumerate`) ||
+			strings.HasPrefix(trimmed, `\begin{itemize`) || strings.HasPrefix(trimmed, `\begin{circlelist`) {
+			return true
+		}
+		if strings.HasPrefix(trimmed, `\choices`) {
+			return true
+		}
+		return false
+	}
+	return false
+}
+
+func connectorJoinBoundary(previous string) bool {
+	trimmed := strings.TrimSpace(previous)
+	if strings.HasPrefix(trimmed, "%") || strings.HasPrefix(trimmed, `\chapter`) || strings.HasPrefix(trimmed, `\section`) {
+		return true
+	}
+	for _, prefix := range []string{
+		`\begin{problem}`, `\problem`, `\end{problem}`,
+		`\begin{answer}`, `\answer{`, `\end{answer}`,
+		`\begin{solution}`, `\solution{`, `\end{solution}`,
+	} {
+		if strings.HasPrefix(trimmed, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+var displayOrphanEnvironments = []string{
+	"equation", "equation*", "align", "align*", "gather", "gather*", "multline", "multline*",
+}
+
+func rewriteDisplayOrphanFix(path, input string) (string, []rewriteChange) {
+	rewritten, punctuationChanges := rewriteDisplayPunctuation(path, input)
+	rewritten, inlineChanges := rewriteInlineMathPunctuationSpacing(path, rewritten)
+	return rewritten, append(punctuationChanges, inlineChanges...)
+}
+
+func rewriteDisplayPunctuation(path, input string) (string, []rewriteChange) {
+	lines := strings.SplitAfter(input, "\n")
+	var changes []rewriteChange
+	for i := 0; i < len(lines); i++ {
+		line, _ := splitRewriteLineEnding(lines[i])
+		if updated, ok := removeMultilineCustomDisplayPunctuation(lines, i); ok {
+			changes = append(changes, rewriteChange{kind: "display_punctuation_delete", path: path, line: i + 1, before: line, after: updated})
+			continue
+		}
+		if updated, ok := removeInlineDisplayPunctuation(lines, i); ok {
+			changes = append(changes, rewriteChange{kind: "display_punctuation_delete", path: path, line: i + 1, before: line, after: updated})
+			continue
+		}
+		punctuation := strings.TrimSpace(line)
+		if !isDisplayOrphanPunctuation(punctuation) {
+			continue
+		}
+		previous := nextNonBlankLineIndexReverse(lines, i-1)
+		if previous < 0 || !isDisplayClosureLine(lines, previous) {
+			continue
+		}
+		lines[i] = ""
+		changes = append(changes, rewriteChange{
+			kind:   "display_punctuation_delete",
+			path:   path,
+			line:   i + 1,
+			before: line,
+			after:  "",
+		})
+	}
+	if len(changes) == 0 {
+		return input, nil
+	}
+	return strings.Join(lines, ""), changes
+}
+
+func removeMultilineCustomDisplayPunctuation(lines []string, index int) (string, bool) {
+	line, suffix := splitRewriteLineEnding(lines[index])
+	for _, command := range examDisplayCommands {
+		for start := index; start >= 0; start-- {
+			candidate, _ := splitRewriteLineEnding(lines[start])
+			if !strings.HasPrefix(strings.TrimSpace(candidate), command) {
+				continue
+			}
+			_, endLine, endPos, ok := customDisplayArgumentSpan(lines, start, command)
+			if !ok || endLine != index {
+				break
+			}
+			if _, punctuationPos, ok := trailingDisplayPunctuation(line[endPos+1:]); ok {
+				tail := line[endPos+1:]
+				lines[index] = line[:endPos+1] + tail[:punctuationPos] + tail[punctuationPos+len(strings.TrimSpace(tail)):] + suffix
+				return strings.TrimSuffix(lines[index], suffix), true
+			}
+		}
+	}
+	return "", false
+}
+
+func isDisplayClosureLine(lines []string, index int) bool {
+	line, _ := splitRewriteLineEnding(lines[index])
+	trimmed := strings.TrimSpace(line)
+	if strings.HasSuffix(trimmed, `\]`) {
+		return true
+	}
+	for _, env := range displayOrphanEnvironments {
+		if strings.HasSuffix(trimmed, `\end{`+env+`}`) {
+			return true
+		}
+	}
+	for _, command := range examDisplayCommands {
+		if !strings.HasPrefix(trimmed, command) {
+			continue
+		}
+		_, endLine, endPos, ok := customDisplayArgumentSpan(lines, index, command)
+		if ok && endLine == index && strings.TrimSpace(line[endPos+1:]) == "" {
+			return true
+		}
+	}
+	return false
+}
+
+func removeInlineDisplayPunctuation(lines []string, index int) (string, bool) {
+	line, suffix := splitRewriteLineEnding(lines[index])
+	for _, token := range []string{`\]`} {
+		if pos := strings.LastIndex(line, token); pos >= 0 {
+			if _, punctuationPos, ok := trailingDisplayPunctuation(line[pos+len(token):]); ok {
+				tail := line[pos+len(token):]
+				lines[index] = line[:pos+len(token)] + tail[:punctuationPos] + tail[punctuationPos+len(strings.TrimSpace(tail)):] + suffix
+				return strings.TrimSuffix(lines[index], suffix), true
+			}
+		}
+	}
+	for _, env := range displayOrphanEnvironments {
+		token := `\end{` + env + `}`
+		if pos := strings.LastIndex(line, token); pos >= 0 {
+			if _, punctuationPos, ok := trailingDisplayPunctuation(line[pos+len(token):]); ok {
+				tail := line[pos+len(token):]
+				lines[index] = line[:pos+len(token)] + tail[:punctuationPos] + tail[punctuationPos+len(strings.TrimSpace(tail)):] + suffix
+				return strings.TrimSuffix(lines[index], suffix), true
+			}
+		}
+	}
+	for _, command := range examDisplayCommands {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, command) {
+			continue
+		}
+		_, endLine, endPos, ok := customDisplayArgumentSpan(lines, index, command)
+		if !ok || endLine != index {
+			continue
+		}
+		if _, punctuationPos, ok := trailingDisplayPunctuation(line[endPos+1:]); ok {
+			tail := line[endPos+1:]
+			lines[index] = line[:endPos+1] + tail[:punctuationPos] + tail[punctuationPos+len(strings.TrimSpace(tail)):] + suffix
+			return strings.TrimSuffix(lines[index], suffix), true
+		}
+	}
+	return "", false
+}
+
+func rewriteInlineMathPunctuationSpacing(path, input string) (string, []rewriteChange) {
+	lines := strings.SplitAfter(input, "\n")
+	var changes []rewriteChange
+	for i, raw := range lines {
+		line, suffix := splitRewriteLineEnding(raw)
+		comment := len(line)
+		if p := strings.Index(line, "%"); p >= 0 && !isEscaped(line, p) {
+			comment = p
+		}
+		prefix := line[:comment]
+		beforeTerminal := prefix
+		for close := strings.Index(prefix, `\)`); close >= 0; {
+			j := close
+			for j > 0 && (prefix[j-1] == ' ' || prefix[j-1] == '\t') {
+				j--
+			}
+			r, size := utf8.DecodeLastRuneInString(prefix[:j])
+			commaStart := j - size
+			if (r == ',' || r == '，') && (commaStart == 0 || prefix[commaStart-1] != '\\') {
+				rest := strings.TrimLeft(prefix[close+2:], " \t")
+				prefix = prefix[:commaStart] + prefix[close:close+2] + "，" + rest
+			}
+			next := close + 2
+			if next >= len(prefix) {
+				break
+			}
+			rel := strings.Index(prefix[next:], `\)`)
+			if rel < 0 {
+				break
+			}
+			close = next + rel
+		}
+		terminalChanged := prefix != beforeTerminal
+		var b strings.Builder
+		pos := 0
+		changed := false
+		for {
+			rel := strings.Index(prefix[pos:], `\)`)
+			if rel < 0 {
+				b.WriteString(prefix[pos:])
+				break
+			}
+			close := pos + rel
+			b.WriteString(prefix[pos : close+2])
+			n := close + 2
+			for n < len(prefix) && (prefix[n] == ' ' || prefix[n] == '\t') {
+				n++
+			}
+			r, size := utf8.DecodeRuneInString(prefix[n:])
+			if n < len(prefix) && strings.ContainsRune(".,。；：？！，", r) {
+				if n > close+2 {
+					changed = true
+				}
+				b.WriteString(prefix[n : n+size])
+				pos = n + size
+			} else {
+				pos = close + 2
+			}
+		}
+		if changed || terminalChanged {
+			before := line
+			line = b.String() + line[comment:]
+			lines[i] = line + suffix
+			kind := "inline_punctuation_bind"
+			if terminalChanged {
+				kind = "inline_terminal_comma_move"
+			}
+			changes = append(changes, rewriteChange{kind: kind, path: path, line: i + 1, before: before, after: line})
+		}
+	}
+	if len(changes) == 0 {
+		return input, nil
+	}
+	return strings.Join(lines, ""), changes
+}
+
+func trailingDisplayPunctuation(s string) (punctuation string, offset int, ok bool) {
+	trimmed := strings.TrimSpace(s)
+	if !isDisplayOrphanPunctuation(trimmed) {
+		return "", 0, false
+	}
+	leading := len(s) - len(strings.TrimLeftFunc(s, unicode.IsSpace))
+	return trimmed, leading, true
+}
+
+func nextNonBlankLineIndexReverse(lines []string, start int) int {
+	for i := start; i >= 0; i-- {
+		line, _ := splitRewriteLineEnding(lines[i])
+		if strings.TrimSpace(line) != "" {
+			return i
+		}
+	}
+	return -1
+}
+
+func isDisplayOrphanPunctuation(line string) bool {
+	switch line {
+	case ".", "。", "；", "：", "？", "！":
+		return true
+	default:
+		return false
+	}
+}
+
+func customDisplayArgumentSpan(lines []string, start int, command string) (openPos, endLine, endPos int, ok bool) {
+	line, _ := splitRewriteLineEnding(lines[start])
+	trimmed := strings.TrimSpace(line)
+	commandPos := strings.Index(line, command)
+	if commandPos < 0 || !strings.HasPrefix(trimmed, command) {
+		return 0, 0, 0, false
+	}
+	pos := commandPos + len(command)
+	for pos < len(line) && (line[pos] == ' ' || line[pos] == '\t') {
+		pos++
+	}
+	if pos < len(line) && line[pos] == '[' {
+		depth := 1
+		pos++
+		for pos < len(line) && depth > 0 {
+			if line[pos] == '[' && !isEscaped(line, pos) {
+				depth++
+			} else if line[pos] == ']' && !isEscaped(line, pos) {
+				depth--
+			}
+			pos++
+		}
+		if depth != 0 {
+			return 0, 0, 0, false
+		}
+	}
+	for pos < len(line) && (line[pos] == ' ' || line[pos] == '\t') {
+		pos++
+	}
+	if pos >= len(line) || line[pos] != '{' {
+		return 0, 0, 0, false
+	}
+	openPos = pos
+	depth := 0
+	for current := start; current < len(lines); current++ {
+		currentLine, _ := splitRewriteLineEnding(lines[current])
+		begin := 0
+		if current == start {
+			begin = openPos
+		}
+		for p := begin; p < len(currentLine); p++ {
+			if currentLine[p] == '%' && !isEscaped(currentLine, p) {
+				break
+			}
+			if currentLine[p] == '{' && !isEscaped(currentLine, p) {
+				depth++
+			} else if currentLine[p] == '}' && !isEscaped(currentLine, p) {
+				depth--
+				if depth == 0 {
+					return openPos, current, p, true
+				}
+			}
+		}
+	}
+	return 0, 0, 0, false
 }
 
 func collectDisplayMathBlock(lines []string, start int) ([]string, int, bool) {
