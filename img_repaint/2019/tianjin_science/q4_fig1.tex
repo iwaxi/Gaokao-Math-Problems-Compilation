@@ -60,6 +60,7 @@
     \node[branchlabel, anchor=west] at (0.28,-10.85) {是};
     \draw[flowarrow] (output.south) -- (finish.north);
     \draw (stoptest.west) -- (-6.00,-10.05) -- (-6.00,-2.65)
-        -- (-0.90,-2.65) -- (0,-2.65);
+        -- (-0.90,-2.65);
+    \draw[flowarrow] (-0.90,-2.65) -- (0,-2.65);
     \node[branchlabel, anchor=west] at (-5.80,-9.58) {否};
 \end{tikzpicture}

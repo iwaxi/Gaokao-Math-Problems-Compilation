@@ -2,12 +2,298 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
+
+// TestFigureFloatOrder compiles the real styles.tex and bitmapfigure macro.
+// It catches the regression where an answer-mode condition figure is emitted
+// at the top of the page before its own section/question stem, while retaining
+// the intended in-place and next-page-top placement modes.
+func TestFigureFloatOrder(t *testing.T) {
+	repo := figureFloatRepoRoot(t)
+	out, err := os.MkdirTemp(filepath.Join(repo, "tmp"), "figure_float_order_regression-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// t.Cleanup(func() { _ = os.RemoveAll(out) })
+
+	answerFixture := filepath.Join(out, "answer_order.tex")
+	writeFigureFloatFixture(t, answerFixture, `\documentclass[12pt,oneside,UTF8]{ctexbook}
+\input{styles.tex}
+\showanswertrue
+\tallpagefalse
+\begin{document}
+\input{content/2009/shanghai_spring.tex}
+\end{document}
+`)
+	answerPDF := compileFigureFloatFixture(t, repo, answerFixture, out)
+	answerText := pdfText(t, answerPDF)
+	assertAnswerFigurePages(t, answerText)
+
+	inPlaceFixture := filepath.Join(out, "in_place.tex")
+	writeFigureFloatFixture(t, inPlaceFixture, `\documentclass[12pt,oneside,UTF8]{ctexbook}
+\input{styles.tex}
+\showanswerfalse
+\tallpagefalse
+\begin{document}
+\chapter{In-place}
+\section{解答题}
+\begin{problem}
+STEM-INLINE 条件题干应先出现，图片在剩余空间足够时原位紧跟。
+\bitmapfigure[max width=0.18\linewidth]{img/2009/shanghai_spring/q16_fig1.png}
+\texfigure[max width=0.12\linewidth]{img_repaint/2009/fujian_science/q6_fig1.tex}
+\end{problem}
+\end{document}
+`)
+	inPlaceText := pdfText(t, compileFigureFloatFixture(t, repo, inPlaceFixture, out))
+	assertMarkerPage(t, inPlaceText, "STEM-INLINE", "第 1 题图", true)
+
+	fallbackFixture := filepath.Join(out, "next_page_top.tex")
+	writeFigureFloatFixture(t, fallbackFixture, `\documentclass[12pt,oneside,UTF8]{ctexbook}
+\input{styles.tex}
+\showanswerfalse
+\tallpagefalse
+\begin{document}
+\chapter{Next-page top}
+\section{解答题}
+\vspace*{0.72\textheight}
+\begin{problem}
+STEM-FALLBACK 条件题干先占据本页末端，图片空间不足时允许下一页页首。
+\bitmapfigure[max width=0.38\linewidth]{img/2009/shanghai_spring/q16_fig1.png}
+FOLLOWING-CONTENT 后续短正文应继续填充当前页，而不是被图片占据。
+\end{problem}
+\end{document}
+`)
+	fallbackText := pdfText(t, compileFigureFloatFixture(t, repo, fallbackFixture, out))
+	assertFallbackPages(t, fallbackText)
+
+	stressFixture := filepath.Join(out, "synthetic_stress.tex")
+	writeFigureFloatFixture(t, stressFixture, `\documentclass[12pt,oneside,UTF8]{ctexbook}
+\input{styles.tex}
+\showanswerfalse
+\tallpagefalse
+\begin{document}
+\chapter{Synthetic figure stress}
+\section{解答题}
+\vspace*{0.62\textheight}
+\begin{problem}
+SYNTH-STEM-1 连续多图压力测试的第一道题干。
+\bitmapfigure[max width=0.20\linewidth]{img/2009/shanghai_spring/q11_fig1.png}
+SYNTH-AFTER-1 第一题图后正文。
+\end{problem}
+\newpage
+\vspace*{0.62\textheight}
+\begin{problem}
+SYNTH-STEM-2 第二道题在页尾，图片高度不同。
+\bitmapfigure[max width=0.30\linewidth]{img/2009/shanghai_spring/q16_fig1.png}
+SYNTH-AFTER-2 第二题图后正文。
+\end{problem}
+\newpage
+\vspace*{0.62\textheight}
+\begin{problem}
+SYNTH-STEM-3 第三道题继续压测，使用 TeX 图。
+\texfigure[max width=0.12\linewidth]{img_repaint/2009/fujian_science/q6_fig1.tex}
+SYNTH-AFTER-3 第三题图后正文。
+\end{problem}
+\newpage
+\vspace*{0.50\textheight}
+\begin{problem}
+SYNTH-STEM-4 第四道题使用第三种位图高度。
+\bitmapfigure[max width=0.34\linewidth]{img/2009/shanghai_spring/q19_fig1.png}
+SYNTH-AFTER-4 第四题图后正文。
+\end{problem}
+\end{document}
+`)
+	stressText := pdfText(t, compileFigureFloatFixture(t, repo, stressFixture, out))
+	t.Logf("synthetic pages=%d", len(strings.Split(stressText, "\f")))
+	for i, page := range strings.Split(stressText, "\f") {
+		if strings.Contains(page, "SYNTH-") || strings.Contains(page, "题图") {
+			t.Logf("page %d: %s", i, strings.Join(strings.Fields(page), " "))
+		}
+	}
+	assertSyntheticFigurePages(t, stressText, 4)
+}
+
+func figureFloatRepoRoot(t *testing.T) string {
+	t.Helper()
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("runtime.Caller unavailable")
+	}
+	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", ".."))
+}
+
+func writeFigureFloatFixture(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func compileFigureFloatFixture(t *testing.T, repo, fixture, out string) string {
+	t.Helper()
+	cmd := exec.Command("latexmk", "-xelatex", "-interaction=nonstopmode", "-halt-on-error", "-outdir="+out, fixture)
+	cmd.Dir = repo
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("latexmk failed for %s: %v\n%s", fixture, err, output)
+	}
+	base := strings.TrimSuffix(filepath.Base(fixture), filepath.Ext(fixture))
+	return filepath.Join(out, base+".pdf")
+}
+
+func pdfText(t *testing.T, pdf string) string {
+	t.Helper()
+	cmd := exec.Command("pdftotext", "-layout", pdf, "-")
+	output, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("pdftotext failed for %s: %v", pdf, err)
+	}
+	return string(output)
+}
+
+func assertMarkerPage(t *testing.T, text, stem, caption string, samePage bool) {
+	t.Helper()
+	pages := strings.Split(text, "\f")
+	stemPage, captionPage := -1, -1
+	for i, page := range pages {
+		if strings.Contains(page, stem) {
+			stemPage = i
+		}
+		if strings.Contains(page, caption) {
+			captionPage = i
+		}
+	}
+	if stemPage < 0 || captionPage < 0 {
+		t.Fatalf("markers missing: stem page=%d caption page=%d", stemPage, captionPage)
+	}
+	if samePage {
+		if stemPage != captionPage {
+			t.Fatalf("figure did not remain in place: stem page=%d caption page=%d", stemPage, captionPage)
+		}
+		stemOffset := strings.Index(pages[stemPage], stem)
+		captionOffset := strings.Index(pages[captionPage], caption)
+		if stemOffset < 0 || captionOffset < 0 || captionOffset < stemOffset {
+			t.Fatalf("figure precedes stem on same page: stem offset=%d caption offset=%d", stemOffset, captionOffset)
+		}
+		return
+	}
+	if captionPage <= stemPage {
+		t.Fatalf("fallback figure precedes stem: stem page=%d caption page=%d", stemPage, captionPage)
+	}
+}
+
+func assertAnswerFigurePages(t *testing.T, text string) {
+	t.Helper()
+	pages := strings.Split(text, "\f")
+	find := func(marker string) (int, int) {
+		for i, page := range pages {
+			if offset := strings.Index(page, marker); offset >= 0 {
+				return i, offset
+			}
+		}
+		return -1, -1
+	}
+	sectionPage, _ := find("三、解答题")
+	stemPage, stemOffset := find("16. 如图")
+	captionPage, captionOffset := find("第 16 题图")
+	q16SolutionPage, q16SolutionOffset := find("【解析】在 Rt")
+	nextPage, nextOffset := find("17. 已知数列")
+	continuationPage, continuationOffset := find("（2）由（1）知")
+	q18Page, q18Offset := find("18. 我国计划发射")
+	if sectionPage < 0 || stemPage < 0 || captionPage < 0 || q16SolutionPage < 0 || nextPage < 0 || continuationPage < 0 || q18Page < 0 {
+		t.Fatalf("answer fixture markers missing: section=%d stem=%d caption=%d q16solution=%d next=%d continuation=%d q18=%d", sectionPage, stemPage, captionPage, q16SolutionPage, nextPage, continuationPage, q18Page)
+	}
+	if sectionPage != stemPage {
+		t.Fatalf("section and stem split pages: section=%d stem=%d", sectionPage, stemPage)
+	}
+	if captionPage == stemPage {
+		if captionOffset <= stemOffset {
+			t.Logf("answer page %d: %s", stemPage, strings.Join(strings.Fields(pages[stemPage]), " "))
+			t.Fatalf("condition figure precedes stem on same page: stem=%d caption=%d", stemOffset, captionOffset)
+		}
+		return
+	}
+	if captionPage != stemPage+1 {
+		t.Fatalf("condition figure not on stem page or immediate next page: stem=%d caption=%d", stemPage, captionPage)
+	}
+	if q16SolutionPage == captionPage && q16SolutionOffset <= captionOffset {
+		t.Fatalf("Q16 solution precedes top condition figure: caption=%d q16solution=%d", captionOffset, q16SolutionOffset)
+	}
+	if nextPage == captionPage && nextOffset <= captionOffset {
+		t.Fatalf("next problem precedes top condition figure: caption=%d next=%d", captionOffset, nextOffset)
+	}
+	if continuationPage == captionPage && continuationOffset <= captionOffset {
+		t.Fatalf("solution continuation precedes top condition figure: caption=%d continuation=%d", captionOffset, continuationOffset)
+	}
+	if q18Page == captionPage && q18Offset <= captionOffset {
+		t.Fatalf("Q18 text precedes top condition figure: caption=%d q18=%d", captionOffset, q18Offset)
+	}
+}
+
+func assertFallbackPages(t *testing.T, text string) {
+	t.Helper()
+	pages := strings.Split(text, "\f")
+	stemPage, followingPage, captionPage := -1, -1, -1
+	for i, page := range pages {
+		if strings.Contains(page, "STEM-FALLBACK") {
+			stemPage = i
+		}
+		if strings.Contains(page, "FOLLOWING-CONTENT") {
+			followingPage = i
+		}
+		if strings.Contains(page, "第 1 题图") {
+			captionPage = i
+		}
+	}
+	if stemPage < 0 || followingPage < 0 || captionPage < 0 {
+		t.Fatalf("fallback markers missing: stem=%d following=%d caption=%d", stemPage, followingPage, captionPage)
+	}
+	if followingPage != stemPage || captionPage != stemPage+1 {
+		t.Fatalf("fallback pages = stem %d following %d caption %d, want following on stem page and caption next page", stemPage, followingPage, captionPage)
+	}
+}
+
+func assertSyntheticFigurePages(t *testing.T, text string, count int) {
+	t.Helper()
+	pages := strings.Split(text, "\f")
+	for i := 1; i <= count; i++ {
+		stem := fmt.Sprintf("SYNTH-STEM-%d", i)
+		after := fmt.Sprintf("SYNTH-AFTER-%d", i)
+		caption := fmt.Sprintf("第 %d 题图", i)
+		stemPage, stemOffset := findMarker(pages, stem)
+		captionPage, captionOffset := findMarker(pages, caption)
+		afterPage, afterOffset := findMarker(pages, after)
+		if stemPage < 0 || captionPage < 0 || afterPage < 0 {
+			t.Fatalf("synthetic markers missing for %d: stem=%d caption=%d after=%d", i, stemPage, captionPage, afterPage)
+		}
+		if captionPage < stemPage || captionPage > stemPage+1 {
+			t.Fatalf("synthetic figure %d drifted beyond next page: stem=%d caption=%d", i, stemPage, captionPage)
+		}
+		if captionPage == stemPage {
+			if captionOffset <= stemOffset {
+				t.Fatalf("synthetic figure %d precedes stem: stem=%d caption=%d", i, stemOffset, captionOffset)
+			}
+		} else if afterPage == captionPage && afterOffset <= captionOffset {
+			t.Fatalf("synthetic figure %d caption follows its continuation: caption=%d after=%d", i, captionOffset, afterOffset)
+		}
+	}
+}
+
+func findMarker(pages []string, marker string) (int, int) {
+	for i, page := range pages {
+		if offset := strings.Index(page, marker); offset >= 0 {
+			return i, offset
+		}
+	}
+	return -1, -1
+}
 
 func TestCLIExitSemanticsAndSummary(t *testing.T) {
 	root := t.TempDir()
