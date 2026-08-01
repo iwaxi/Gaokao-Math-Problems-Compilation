@@ -9,6 +9,311 @@ import (
 	"testing"
 )
 
+func TestRewriteProseASCIIStopSpacingBindsInlineMath(t *testing.T) {
+	input := "求数列的前 n 项和 \\(T_n\\) .\n"
+	want := "求数列的前 n 项和 \\(T_n\\).\n"
+	got, changes := rewriteProseASCIIStopSpacing("content/2099/special.tex", input)
+	if got != want {
+		t.Fatalf("rewriteProseASCIIStopSpacing = %q, want %q", got, want)
+	}
+	if len(changes) != 1 || changes[0].kind != "ascii_stop_spacing" {
+		t.Fatalf("changes = %#v, want one ascii_stop_spacing change", changes)
+	}
+}
+
+func TestRewriteStandaloneConnectorBeforeDisplayJoinsPriorParagraph(t *testing.T) {
+	input := strings.Join([]string{
+		"由题意可知。",
+		"",
+		"因此",
+		"",
+		`\[x=1\]`,
+	}, "\n") + "\n"
+	want := strings.Join([]string{
+		"由题意可知。",
+		"因此",
+		"",
+		`\[x=1\]`,
+	}, "\n") + "\n"
+	got := rewriteStandaloneConnectorParagraphs(input)
+	if got != want {
+		t.Fatalf("connector/display rewrite = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteStandaloneConnectorBeforeEnumerateJoinsPriorParagraph(t *testing.T) {
+	input := strings.Join([]string{
+		"由样本数据可得。",
+		"",
+		"则",
+		"",
+		`\begin{enumerate}`,
+		`\item 第一问`,
+		`\end{enumerate}`,
+	}, "\n") + "\n"
+	want := strings.Join([]string{
+		"由样本数据可得。",
+		"则",
+		"",
+		`\begin{enumerate}`,
+		`\item 第一问`,
+		`\end{enumerate}`,
+	}, "\n") + "\n"
+	got := rewriteStandaloneConnectorParagraphs(input)
+	if got != want {
+		t.Fatalf("connector/enumerate rewrite = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteStandaloneConnectorDoesNotJoinWithoutDisplayOrList(t *testing.T) {
+	input := "由题意可知。\n\n因此\n\n另有条件。\n"
+	if got := rewriteStandaloneConnectorParagraphs(input); got != input {
+		t.Fatalf("unrelated connector paragraph changed: %q", got)
+	}
+}
+
+func TestRewriteFileStandaloneConnectorsOnlyBypassesOtherStages(t *testing.T) {
+	old := onlyStandaloneConnectors
+	defer func() { onlyStandaloneConnectors = old }()
+	onlyStandaloneConnectors = true
+	input := strings.Join([]string{
+		"由题意可知。",
+		"",
+		"因此",
+		"",
+		`\[\operatorname{tg}x=1\]`,
+	}, "\n") + "\n"
+	want := strings.Join([]string{
+		"由题意可知。",
+		"因此",
+		"",
+		`\[\operatorname{tg}x=1\]`,
+	}, "\n") + "\n"
+	got, changes := rewriteFile("content/2099/special.tex", input)
+	if got != want {
+		t.Fatalf("standalone-only rewrite = %q, want %q", got, want)
+	}
+	if len(changes) != 1 || changes[0].kind != "standalone_connector_paragraph" {
+		t.Fatalf("standalone-only changes = %#v, want one connector change", changes)
+	}
+}
+
+func TestRewriteDisplayOrphanFixMovesConnectorIntoRawDisplay(t *testing.T) {
+	input := strings.Join([]string{
+		"即",
+		"",
+		`\[`,
+		"x=1",
+		`\]`,
+	}, "\n") + "\n"
+	want := input
+	got, changes := rewriteDisplayOrphanFix("content/2099/special.tex", input)
+	if got != want {
+		t.Fatalf("raw connector move = %q, want %q", got, want)
+	}
+	if len(changes) != 0 {
+		t.Fatalf("raw connector changes = %#v, want none", changes)
+	}
+	if second, secondChanges := rewriteDisplayOrphanFix("content/2099/special.tex", got); second != got || len(secondChanges) != 0 {
+		t.Fatalf("raw connector rewrite is not idempotent: second=%q changes=%#v", second, secondChanges)
+	}
+}
+
+func TestRewriteDisplayOrphanFixMovesConnectorBeforeAlignedAmpersand(t *testing.T) {
+	input := strings.Join([]string{
+		"于是",
+		`\begin{align*}`,
+		`&x=1\\`,
+		"&y=2",
+		`\end{align*}`,
+	}, "\n") + "\n"
+	want := input
+	got, changes := rewriteDisplayOrphanFix("content/2099/special.tex", input)
+	if got != want {
+		t.Fatalf("aligned connector move = %q, want %q", got, want)
+	}
+	if len(changes) != 0 {
+		t.Fatalf("aligned connector changes = %#v", changes)
+	}
+}
+
+func TestRewriteDisplayOrphanFixMovesConnectorIntoCustomDisplay(t *testing.T) {
+	input := strings.Join([]string{
+		"于是",
+		`\examdisplayaligned{`,
+		"a",
+		"&=b",
+		"}",
+	}, "\n") + "\n"
+	want := input
+	got, changes := rewriteDisplayOrphanFix("content/2099/special.tex", input)
+	if got != want {
+		t.Fatalf("custom connector move = %q, want %q", got, want)
+	}
+	if len(changes) != 0 {
+		t.Fatalf("custom connector changes = %#v", changes)
+	}
+}
+
+func TestRewriteDisplayOrphanFixMovesConnectorIntoCustomCasesAndChain(t *testing.T) {
+	tests := []struct {
+		name, input, want string
+	}{
+		{
+			name: "cases",
+			input: strings.Join([]string{
+				"由",
+				`\examdisplaycases{}{x=1,\\}`,
+			}, "\n") + "\n",
+			want: strings.Join([]string{"由", `\examdisplaycases{}{x=1,\\}`}, "\n") + "\n",
+		},
+		{
+			name: "chain",
+			input: strings.Join([]string{
+				"所以",
+				`\examdisplaychain{a&=b}`,
+			}, "\n") + "\n",
+			want: strings.Join([]string{"所以", `\examdisplaychain{a&=b}`}, "\n") + "\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, changes := rewriteDisplayOrphanFix("content/2099/special.tex", tt.input)
+			if got != tt.want {
+				t.Fatalf("custom %s connector move = %q, want %q", tt.name, got, tt.want)
+			}
+			if len(changes) != 0 {
+				t.Fatalf("custom %s connector changes = %#v", tt.name, changes)
+			}
+		})
+	}
+}
+
+func TestRewriteDisplayOrphanFixMovesDisplayPunctuation(t *testing.T) {
+	tests := []struct {
+		name, input, want string
+	}{
+		{
+			name:  "raw display",
+			input: strings.Join([]string{`\[`, "x=1", `\]`, "."}, "\n") + "\n",
+			want:  strings.Join([]string{`\[`, "x=1", `\]`}, "\n") + "\n",
+		},
+		{
+			name:  "custom display",
+			input: strings.Join([]string{`\examdisplaymath{x=1}`, "？"}, "\n") + "\n",
+			want:  "\\examdisplaymath{x=1}\n",
+		},
+		{
+			name:  "inline raw closure",
+			input: "\\[x=1\\] .\n",
+			want:  "\\[x=1\\] \n",
+		},
+		{
+			name:  "inline custom closure",
+			input: "\\examdisplaymath{x=1} .\n",
+			want:  "\\examdisplaymath{x=1} \n",
+		},
+		{
+			name:  "multiline custom closure",
+			input: "\\examdisplaymath{\nx=1\n}.\n",
+			want:  "\\examdisplaymath{\nx=1\n}\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, changes := rewriteDisplayOrphanFix("content/2099/special.tex", tt.input)
+			if got != tt.want {
+				t.Fatalf("display punctuation move = %q, want %q", got, tt.want)
+			}
+			if len(changes) != 1 || changes[0].kind != "display_punctuation_delete" {
+				t.Fatalf("display punctuation changes = %#v", changes)
+			}
+			if second, secondChanges := rewriteDisplayOrphanFix("content/2099/special.tex", got); second != got || len(secondChanges) != 0 {
+				t.Fatalf("display punctuation rewrite is not idempotent: second=%q changes=%#v", second, secondChanges)
+			}
+		})
+	}
+}
+
+func TestRewriteDisplayOrphanFixProtectsCommentsAndOrdinaryPunctuation(t *testing.T) {
+	input := strings.Join([]string{
+		`\examdisplaymath{x=1}`,
+		`% . comment`,
+		".",
+		"ordinary prose.",
+	}, "\n") + "\n"
+	want := strings.Join([]string{
+		`\examdisplaymath{x=1}`,
+		`% . comment`,
+		".",
+		"ordinary prose.",
+	}, "\n") + "\n"
+	got, _ := rewriteDisplayOrphanFix("content/2099/special.tex", input)
+	if got != want {
+		t.Fatalf("display punctuation protection = %q, want %q", got, want)
+	}
+}
+
+func TestRewriteDisplayOrphanFixBindsInlinePunctuationOutsideMath(t *testing.T) {
+	input := strings.Join([]string{
+		`正文 \(x\) ，继续；\(y\) ：说明，\(z\) ？`,
+		`路径 img/foo.png 与小数 $1.5$、注释 % \(q\) ，保持原样`,
+	}, "\n") + "\n"
+	want := strings.Join([]string{
+		`正文 \(x\)，继续；\(y\)：说明，\(z\)？`,
+		`路径 img/foo.png 与小数 $1.5$、注释 % \(q\) ，保持原样`,
+	}, "\n") + "\n"
+	got, changes := rewriteDisplayOrphanFix("content/2099/special.tex", input)
+	if got != want {
+		t.Fatalf("inline punctuation binding = %q, want %q", got, want)
+	}
+	if len(changes) != 1 || changes[0].kind != "inline_punctuation_bind" {
+		t.Fatalf("inline punctuation changes = %#v", changes)
+	}
+}
+
+func TestRewriteDisplayOrphanFixMovesTerminalCommaOutsideInlineMath(t *testing.T) {
+	input := strings.Join([]string{
+		`保留内部逗号 \(x,y\)；末尾 ASCII 逗号 \(x, \) 后接正文`,
+		`末尾全角逗号 \(x，\) 后接正文；内部多个逗号 \(x,y,z\) 保持`,
+		`TeX 薄空格命令 \(x\,\) 保持不变`,
+	}, "\n") + "\n"
+	want := strings.Join([]string{
+		`保留内部逗号 \(x,y\)；末尾 ASCII 逗号 \(x\)，后接正文`,
+		`末尾全角逗号 \(x\)，后接正文；内部多个逗号 \(x,y,z\) 保持`,
+		`TeX 薄空格命令 \(x\,\) 保持不变`,
+	}, "\n") + "\n"
+	got, changes := rewriteDisplayOrphanFix("content/2099/special.tex", input)
+	if got != want {
+		t.Fatalf("terminal comma normalization = %q, want %q", got, want)
+	}
+	if len(changes) != 2 || changes[0].kind != "inline_terminal_comma_move" || changes[1].kind != "inline_terminal_comma_move" {
+		t.Fatalf("terminal comma changes = %#v", changes)
+	}
+}
+
+func TestRewriteProseASCIIStopSpacingProtectsMathPathsURLsAndComments(t *testing.T) {
+	input := strings.Join([]string{
+		`数学小数 $1.5$ 与路径 img/foo.png 保持原样。`,
+		`URL https://example.test/a.png 保持原样。`,
+		`% 注释 \\(T_n\\) . 不应改写`,
+		`正文 \\(T_n\\) . 应改写`,
+	}, "\n")
+	want := strings.Join([]string{
+		`数学小数 $1.5$ 与路径 img/foo.png 保持原样。`,
+		`URL https://example.test/a.png 保持原样。`,
+		`% 注释 \\(T_n\\) . 不应改写`,
+		`正文 \\(T_n\\). 应改写`,
+	}, "\n")
+	got, changes := rewriteProseASCIIStopSpacing("content/2099/special.tex", input)
+	if got != want {
+		t.Fatalf("protected rewrite = %q, want %q", got, want)
+	}
+	if len(changes) != 1 {
+		t.Fatalf("protected changes = %#v, want one change", changes)
+	}
+}
+
 func TestRewriteSpecialPunctuationOnlyTextParentheses(t *testing.T) {
 	input := strings.Join([]string{
 		`在“三位递增数”(如 137, 359 等).`,

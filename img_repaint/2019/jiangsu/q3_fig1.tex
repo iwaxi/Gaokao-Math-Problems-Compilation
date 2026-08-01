@@ -38,14 +38,15 @@
 
   % Forward flow and the right-hand loop, with arrows at the same semantic points as the source.
   \draw[->] (start.south) -- (init.north);
-  \draw[->] (init.south) -- (acc.north);
+  \draw (init.south) -- (2.65,8.40);
+  \draw[->] (2.65,8.40) -- (acc.north);
   \draw[->] (acc.south) -- (test.north);
   \draw[->] (test.south) -- (out.north);
   \draw[->] (out.south) -- (stop.north);
   % The decision branch enters inc at its boundary; the return branch ends at
   % the visible junction on the main trunk before acc.
   \draw[->] (test.east) -- (5.40,6.05) -- (5.40,6.74) -- (inc.south);
-  \draw[->] (inc.north) -- (5.40,8.40) -- (2.65,8.40);
+  \draw (inc.north) -- (5.40,8.40) -- (2.65,8.40);
 
   \node[flowtext,inner sep=0pt] at (4.00,6.48) {N};
   \node[flowtext,inner sep=0pt] at (2.92,5.48) {Y};

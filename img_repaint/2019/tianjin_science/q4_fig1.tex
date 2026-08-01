@@ -42,7 +42,8 @@
 
     % Main vertical spine and the two parity branches.
     \draw[flowarrow] (start.south) -- (init.north);
-    \draw[flowarrow] (init.south) -- (parity.north);
+    \draw (init.south) -- (0,-2.65);
+    \draw[flowarrow] (0,-2.65) -- (parity.north);
     \draw[flowarrow] (parity.south) -- (half.north);
     \node[branchlabel, anchor=west] at (0.30,-4.18) {是};
     \draw[flowarrow] (half.south) -- (pow.north);
@@ -53,12 +54,12 @@
     \draw[flowarrow] (odd.south) -- (7.00,-7.65) -- (0.90,-7.65) -- (join);
     \draw[flowarrow] (join) -- (inc.north);
 
-    % Update, loop test, and return edge.
+    % Update, loop test, and return edge; the return joins the main trunk.
     \draw[flowarrow] (inc.south) -- (stoptest.north);
     \draw[flowarrow] (stoptest.south) -- (output.north);
     \node[branchlabel, anchor=west] at (0.28,-10.85) {是};
     \draw[flowarrow] (output.south) -- (finish.north);
-    \draw[flowarrow] (stoptest.west) -- (-6.00,-10.05) -- (-6.00,-2.65)
+    \draw (stoptest.west) -- (-6.00,-10.05) -- (-6.00,-2.65)
         -- (-0.90,-2.65) -- (0,-2.65);
     \node[branchlabel, anchor=west] at (-5.80,-9.58) {否};
 \end{tikzpicture}
