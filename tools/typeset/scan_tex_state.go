@@ -65,6 +65,9 @@ type fillblankProblemState struct {
 	text    strings.Builder
 }
 
+var arrayEnvironmentRe = regexp.MustCompile(`\\begin\{array\}\{`)
+var structuredRelationRe = regexp.MustCompile(`(?:=|<|>|\\(?:le|ge|neq|ne|in|notin|subset|supset))`)
+
 func main() {
 	root := flag.String("root", "content", "TeX content root to scan")
 	maxPerCategory := flag.Int("max", 80, "maximum hits to print per category")
@@ -144,6 +147,7 @@ func scanFile(path string, hits *[]hit) error {
 	if err != nil {
 		return err
 	}
+	scanStructuredMathLayout(path, string(data), hits)
 
 	lines := strings.Split(string(data), "\n")
 	current := zoneOther
@@ -154,6 +158,7 @@ func scanFile(path string, hits *[]hit) error {
 	currentSection := ""
 	fillblankProblem := fillblankProblemState{}
 	solutionPrevBlank := true
+	figureGroupDepth := 0
 	for i, line := range lines {
 		lineNo := i + 1
 		trimmed := strings.TrimSpace(line)
@@ -207,6 +212,10 @@ func scanFile(path string, hits *[]hit) error {
 		}
 		if containsManualEnumerateItemLabel(line) {
 			addHit(hits, "manual_enumerate_item_label", path, lineNo, trimmed)
+		}
+		scanFigureMacroUsage(path, lineNo, line, hits, &figureGroupDepth)
+		if optionHit := scanOptionLetterUsage(path, lineNo, line); optionHit != nil {
+			*hits = append(*hits, *optionHit)
 		}
 
 		if containsExamSourceNote(line) {
@@ -323,6 +332,103 @@ func scanFile(path string, hits *[]hit) error {
 	return nil
 }
 
+func scanStructuredMathLayout(path string, input string, hits *[]hit) {
+	for _, loc := range arrayEnvironmentRe.FindAllStringIndex(input, -1) {
+		line, text := sourceLineAt(input, loc[0])
+		addHit(hits, "array_environment", path, line, text)
+	}
+
+	const begin = `\begin{cases}`
+	const end = `\end{cases}`
+	offset := 0
+	for {
+		startRel := strings.Index(input[offset:], begin)
+		if startRel < 0 {
+			break
+		}
+		start := offset + startRel
+		bodyStart := start + len(begin)
+		stopRel := strings.Index(input[bodyStart:], end)
+		if stopRel < 0 {
+			break
+		}
+		stop := bodyStart + stopRel
+		body := input[bodyStart:stop]
+		if !strings.Contains(body, `\\`) && flatCasesBodyNeedsRows(body) {
+			line, text := sourceLineAt(input, start)
+			addHit(hits, "cases_missing_row_break", path, line, text)
+		}
+		offset = stop + len(end)
+	}
+}
+
+func flatCasesBodyNeedsRows(body string) bool {
+	parts := splitStructuredTopLevelCommas(strings.TrimSpace(body))
+	if len(parts) > 0 && parts[len(parts)-1] == "" {
+		parts = parts[:len(parts)-1]
+	}
+	if len(parts) < 2 {
+		return false
+	}
+	allRelations := true
+	for _, part := range parts {
+		if !structuredRelationRe.MatchString(part) {
+			allRelations = false
+			break
+		}
+	}
+	if allRelations {
+		return true
+	}
+	if len(parts)%2 != 0 {
+		return false
+	}
+	for i := 0; i < len(parts); i += 2 {
+		if structuredRelationRe.MatchString(parts[i]) || !structuredRelationRe.MatchString(parts[i+1]) {
+			return false
+		}
+	}
+	return true
+}
+
+func splitStructuredTopLevelCommas(input string) []string {
+	var parts []string
+	start := 0
+	depth := 0
+	for i := 0; i < len(input); i++ {
+		switch input[i] {
+		case '{':
+			if i == 0 || input[i-1] != '\\' {
+				depth++
+			}
+		case '}':
+			if i == 0 || input[i-1] != '\\' {
+				if depth > 0 {
+					depth--
+				}
+			}
+		case ',':
+			if depth == 0 {
+				parts = append(parts, strings.TrimSpace(input[start:i]))
+				start = i + 1
+			}
+		}
+	}
+	parts = append(parts, strings.TrimSpace(input[start:]))
+	return parts
+}
+
+func sourceLineAt(input string, offset int) (int, string) {
+	line := strings.Count(input[:offset], "\n") + 1
+	start := strings.LastIndex(input[:offset], "\n") + 1
+	stopRel := strings.IndexByte(input[offset:], '\n')
+	stop := len(input)
+	if stopRel >= 0 {
+		stop = offset + stopRel
+	}
+	return line, strings.TrimSpace(input[start:stop])
+}
+
 func startFillblankProblem(section string, lineNo int) fillblankProblemState {
 	return fillblankProblemState{
 		active: section == "填空题",
@@ -409,6 +515,80 @@ func startsWithFigureCommand(line string) bool {
 		}
 	}
 	return false
+}
+
+var optionLetterMathRe = regexp.MustCompile(`(?:选|故选|答案(?:为)?)[[:space:]]*\\\(([A-E])\\\)`)
+var optionLetterTextMathRe = regexp.MustCompile(`\\(?:mathrm|text)\{([A-E])\}`)
+
+func scanOptionLetterUsage(path string, lineNo int, line string) *hit {
+	plain := stripLineComment(line)
+	if optionLetterMathRe.MatchString(plain) {
+		return &hit{category: "option_letter_in_math", zone: "answer", path: path, line: lineNo, text: strings.TrimSpace(plain)}
+	}
+	// Only flag \mathrm{A}/\text{A} when the same clause explicitly denotes a
+	// selected option; standalone mathematical letters remain valid variables.
+	if strings.Contains(plain, "选") || strings.Contains(plain, "故选") || strings.Contains(plain, "答案") {
+		if optionLetterTextMathRe.MatchString(plain) {
+			return &hit{category: "option_letter_redundant_math", zone: "answer", path: path, line: lineNo, text: strings.TrimSpace(plain)}
+		}
+	}
+	return nil
+}
+
+func braceDeltaForFigureGroup(line string) int {
+	start := strings.Index(line, `\examfiguregroup`)
+	if start < 0 {
+		return 0
+	}
+	delta := 0
+	for i := start + len(`\examfiguregroup`); i < len(line); i++ {
+		if line[i] == '%' && !isEscaped(line, i) {
+			break
+		}
+		switch line[i] {
+		case '{':
+			delta++
+		case '}':
+			delta--
+		}
+	}
+	if delta < 0 {
+		return 0
+	}
+	return delta
+}
+
+func scanFigureMacroUsage(path string, lineNo int, line string, hits *[]hit, groupDepth *int) {
+	trimmed := strings.TrimSpace(stripLineComment(line))
+	inGroup := *groupDepth > 0
+	if strings.Contains(trimmed, `\examfiguregroup`) {
+		inGroup = true
+		*groupDepth += braceDeltaForFigureGroup(trimmed)
+	}
+	if !inGroup && strings.Contains(trimmed, `\bitmapinclude`) {
+		addHit(hits, "low_level_figure_macro", path, lineNo, trimmed)
+	}
+	if !inGroup && strings.Contains(trimmed, `\texinclude`) {
+		addHit(hits, "low_level_figure_macro", path, lineNo, trimmed)
+	}
+	if strings.Contains(trimmed, `\includegraphics`) && !strings.Contains(trimmed, `\choicebitmap`) {
+		addHit(hits, "raw_includegraphics", path, lineNo, trimmed)
+	}
+	if strings.Contains(trimmed, `\begin{figure}`) || strings.Contains(trimmed, `\end{figure}`) {
+		addHit(hits, "raw_figure_environment", path, lineNo, trimmed)
+	}
+	if strings.Contains(trimmed, `\captionof`) || strings.Contains(trimmed, `\bitmapinsertcaption`) {
+		addHit(hits, "manual_figure_caption", path, lineNo, trimmed)
+	}
+	if *groupDepth > 0 && !strings.Contains(trimmed, `\examfiguregroup`) {
+		for _, r := range trimmed {
+			if r == '{' {
+				*groupDepth++
+			} else if r == '}' && *groupDepth > 0 {
+				*groupDepth--
+			}
+		}
+	}
 }
 
 func isStructuralOnlyStemLine(line string) bool {

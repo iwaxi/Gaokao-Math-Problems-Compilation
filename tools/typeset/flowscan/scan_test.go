@@ -22,20 +22,110 @@ func TestFigureFloatOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// t.Cleanup(func() { _ = os.RemoveAll(out) })
+	t.Cleanup(func() { _ = os.RemoveAll(out) })
 
 	answerFixture := filepath.Join(out, "answer_order.tex")
-	writeFigureFloatFixture(t, answerFixture, `\documentclass[12pt,oneside,UTF8]{ctexbook}
+	prefix := strings.Join([]string{
+		"content/2009/new_curriculum_science.tex",
+		"content/2009/new_curriculum_liberal.tex",
+		"content/2009/syllabus_paper_1_science.tex",
+		"content/2009/syllabus_paper_1_liberal.tex",
+		"content/2009/syllabus_paper_2_science.tex",
+		"content/2009/syllabus_paper_2_liberal.tex",
+		"content/2009/beijing_science.tex",
+		"content/2009/beijing_liberal.tex",
+		"content/2009/tianjin_science.tex",
+		"content/2009/tianjin_liberal.tex",
+		"content/2009/liaoning_science.tex",
+		"content/2009/liaoning_liberal.tex",
+		"content/2009/shanghai_science.tex",
+		"content/2009/shanghai_liberal.tex",
+		"content/2009/shanghai_spring.tex",
+	}, "}\n\\input{")
+	answerBody := `\documentclass[12pt,oneside,UTF8]{ctexbook}
 \input{styles.tex}
 \showanswertrue
 \tallpagefalse
 \begin{document}
-\input{content/2009/shanghai_spring.tex}
-\end{document}
-`)
+\input{` + prefix + `}
+\end{document}`
+
+	writeFigureFloatFixture(t, answerFixture, answerBody)
 	answerPDF := compileFigureFloatFixture(t, repo, answerFixture, out)
 	answerText := pdfText(t, answerPDF)
 	assertAnswerFigurePages(t, answerText)
+
+	compactFixture := filepath.Join(out, "answer_compact.tex")
+	writeFigureFloatFixture(t, compactFixture, `\documentclass[12pt,oneside,UTF8]{ctexbook}
+\input{styles.tex}
+\showanswertrue
+\tallpagefalse
+\begin{document}
+\chapter{Compact answer float}
+\section{解答题}
+\vspace*{0.72\textheight}
+\begin{problem}
+COMPACT-STEM 页尾题干后条件图应延后到下一页，解析标记仍回填题干页。
+\bitmapfigure[max width=0.38\linewidth]{img/2009/shanghai_spring/q16_fig1.png}
+\end{problem}
+\begin{solution}
+COMPACT-SOLUTION 一行短解析。
+\end{solution}
+\end{document}
+`)
+	compactText := pdfText(t, compileFigureFloatFixture(t, repo, compactFixture, out))
+	assertCompactAnswerPages(t, compactText)
+
+	explicitNewpageFixture := filepath.Join(out, "explicit_newpage.tex")
+	writeFigureFloatFixture(t, explicitNewpageFixture, `\documentclass[12pt,oneside,UTF8]{ctexbook}
+\input{styles.tex}
+\showanswertrue
+\tallpagefalse
+\begin{document}
+\chapter{Explicit newpage float}
+\section{解答题}
+\vspace*{0.84\textheight}
+\begin{problem}
+EXPLICIT-STEM 页尾题干后条件图，显式换页后解析仍须位于题图之后。
+\bitmapfigure[max width=0.38\linewidth]{img/2009/shanghai_spring/q16_fig1.png}
+\end{problem}
+\newpage
+\begin{solution}
+EXPLICIT-SOLUTION 显式换页后的短解析。
+\end{solution}
+\end{document}
+`)
+	explicitText := pdfText(t, compileFigureFloatFixture(t, repo, explicitNewpageFixture, out))
+	assertExplicitNewpagePages(t, explicitText)
+
+	consumeBeforeTcbFixture := filepath.Join(out, "consume_before_tcb.tex")
+	writeFigureFloatFixture(t, consumeBeforeTcbFixture, `\documentclass[12pt,oneside,UTF8]{ctexbook}
+\input{styles.tex}
+\showanswertrue
+\tallpagefalse
+\begin{document}
+\chapter{Float consumed before tcolorbox}
+\section{解答题}
+\vspace*{0.84\textheight}
+\begin{problem}
+CONSUME-STEM 页尾题干后条件图，解析跨页时由输出例程在新页页首消费。
+\bitmapfigure[max width=0.38\linewidth]{img/2009/shanghai_spring/q16_fig1.png}
+\end{problem}
+\begin{solution}
+CONSUME-SOLUTION 解析跨页时浮图已经在页首消费，解析不得覆盖图。\par
+\newcount\consumecount
+\consumecount=0
+\loop
+\ifnum\consumecount<40
+CONSUME-SOLUTION-LINE \the\consumecount. 这是一段可分页的解析文字，用于覆盖连续分页状态。\par
+\advance\consumecount by 1
+\repeat
+CONSUME-SOLUTION-END
+\end{solution}
+\end{document}
+`)
+	consumeText := pdfText(t, compileFigureFloatFixture(t, repo, consumeBeforeTcbFixture, out))
+	assertConsumeBeforeTcbPages(t, consumeText)
 
 	inPlaceFixture := filepath.Join(out, "in_place.tex")
 	writeFigureFloatFixture(t, inPlaceFixture, `\documentclass[12pt,oneside,UTF8]{ctexbook}
@@ -200,18 +290,22 @@ func assertAnswerFigurePages(t *testing.T, text string) {
 		}
 		return -1, -1
 	}
-	sectionPage, _ := find("三、解答题")
 	stemPage, stemOffset := find("16. 如图")
-	captionPage, captionOffset := find("第 16 题图")
-	q16SolutionPage, q16SolutionOffset := find("【解析】在 Rt")
-	nextPage, nextOffset := find("17. 已知数列")
-	continuationPage, continuationOffset := find("（2）由（1）知")
-	q18Page, q18Offset := find("18. 我国计划发射")
-	if sectionPage < 0 || stemPage < 0 || captionPage < 0 || q16SolutionPage < 0 || nextPage < 0 || continuationPage < 0 || q18Page < 0 {
-		t.Fatalf("answer fixture markers missing: section=%d stem=%d caption=%d q16solution=%d next=%d continuation=%d q18=%d", sectionPage, stemPage, captionPage, q16SolutionPage, nextPage, continuationPage, q18Page)
+	findAfter := func(marker string) (int, int) {
+		for i := stemPage; i < len(pages); i++ {
+			if offset := strings.Index(pages[i], marker); offset >= 0 {
+				return i, offset
+			}
+		}
+		return -1, -1
 	}
-	if sectionPage != stemPage {
-		t.Fatalf("section and stem split pages: section=%d stem=%d", sectionPage, stemPage)
+	captionPage, captionOffset := findAfter("第 16 题图")
+	q16SolutionPage, q16SolutionOffset := findAfter("【解析】在 Rt")
+	nextPage, nextOffset := findAfter("17. 已知数列")
+	continuationPage, continuationOffset := findAfter("（2）由（1）知")
+	q18Page, q18Offset := findAfter("18. 我国计划发射")
+	if stemPage < 0 || captionPage < 0 || q16SolutionPage < 0 || nextPage < 0 || continuationPage < 0 || q18Page < 0 {
+		t.Fatalf("answer fixture markers missing: stem=%d caption=%d q16solution=%d next=%d continuation=%d q18=%d", stemPage, captionPage, q16SolutionPage, nextPage, continuationPage, q18Page)
 	}
 	if captionPage == stemPage {
 		if captionOffset <= stemOffset {
@@ -234,6 +328,67 @@ func assertAnswerFigurePages(t *testing.T, text string) {
 	}
 	if q18Page == captionPage && q18Offset <= captionOffset {
 		t.Fatalf("Q18 text precedes top condition figure: caption=%d q18=%d", captionOffset, q18Offset)
+	}
+}
+
+func assertCompactAnswerPages(t *testing.T, text string) {
+	t.Helper()
+	pages := strings.Split(text, "\f")
+	stemPage, stemOffset := findMarker(pages, "COMPACT-STEM")
+	solutionPage, solutionOffset := findMarker(pages, "COMPACT-SOLUTION")
+	captionPage, captionOffset := findMarker(pages, "第 1 题图")
+	if stemPage < 0 || solutionPage < 0 || captionPage < 0 {
+		t.Fatalf("compact markers missing: stem=%d solution=%d caption=%d", stemPage, solutionPage, captionPage)
+	}
+	if solutionPage != stemPage || solutionOffset <= stemOffset {
+		t.Fatalf("compact solution did not remain after stem on stem page: stem=%d@%d solution=%d@%d", stemPage, stemOffset, solutionPage, solutionOffset)
+	}
+	if captionPage != stemPage+1 {
+		t.Fatalf("compact condition figure drifted: stem=%d caption=%d", stemPage, captionPage)
+	}
+	if captionPage == solutionPage && captionOffset <= solutionOffset {
+		t.Fatalf("compact caption precedes solution marker: caption=%d solution=%d", captionOffset, solutionOffset)
+	}
+}
+
+func assertConsumeBeforeTcbPages(t *testing.T, text string) {
+	t.Helper()
+	pages := strings.Split(text, "\f")
+	stemPage, _ := findMarker(pages, "CONSUME-STEM")
+	solutionPage, solutionOffset := findMarker(pages, "CONSUME-SOLUTION")
+	captionPage, captionOffset := findMarker(pages, "第 1 题图")
+	endPage, endOffset := findMarker(pages, "CONSUME-SOLUTION-END")
+	if stemPage < 0 || solutionPage < 0 || captionPage < 0 || endPage < 0 {
+		t.Fatalf("consume markers missing: stem=%d solution=%d caption=%d end=%d", stemPage, solutionPage, captionPage, endPage)
+	}
+	if captionPage != stemPage+1 || solutionPage != captionPage {
+		t.Fatalf("consume pages = stem %d caption %d solution %d, want caption+solution on immediate next page", stemPage, captionPage, solutionPage)
+	}
+	if captionOffset >= solutionOffset {
+		t.Fatalf("top condition figure follows tcolorbox solution: caption=%d solution=%d", captionOffset, solutionOffset)
+	}
+	if endPage < solutionPage || (endPage == solutionPage && endOffset <= solutionOffset) {
+		t.Fatalf("solution continuation markers misplaced: solution=%d@%d end=%d@%d", solutionPage, solutionOffset, endPage, endOffset)
+	}
+}
+
+func assertExplicitNewpagePages(t *testing.T, text string) {
+	t.Helper()
+	pages := strings.Split(text, "\f")
+	stemPage, stemOffset := findMarker(pages, "EXPLICIT-STEM")
+	captionPage, captionOffset := findMarker(pages, "第 1 题图")
+	solutionPage, solutionOffset := findMarker(pages, "EXPLICIT-SOLUTION")
+	if stemPage < 0 || captionPage < 0 || solutionPage < 0 {
+		t.Fatalf("explicit-newpage markers missing: stem=%d caption=%d solution=%d", stemPage, captionPage, solutionPage)
+	}
+	if captionPage < stemPage || captionPage > stemPage+1 {
+		t.Fatalf("explicit-newpage caption drifted: stem=%d caption=%d", stemPage, captionPage)
+	}
+	if solutionPage < captionPage || (solutionPage == captionPage && solutionOffset <= captionOffset) {
+		t.Fatalf("explicit-newpage solution precedes caption: caption=%d@%d solution=%d@%d", captionPage, captionOffset, solutionPage, solutionOffset)
+	}
+	if captionPage == stemPage && captionOffset <= stemOffset {
+		t.Fatalf("explicit-newpage caption precedes stem: stem=%d caption=%d", stemOffset, captionOffset)
 	}
 }
 

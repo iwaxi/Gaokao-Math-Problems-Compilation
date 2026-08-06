@@ -1246,6 +1246,73 @@ func TestFormatHitsJSONLIncludesMachineReadableZone(t *testing.T) {
 	}
 }
 
+func TestScanFileReportsStructuredMathLayoutResidues(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sample.tex")
+	input := "\\begin{problem}\n" +
+		"约束条件 \\(\\left\\{\\begin{array}{l}x+y\\leqslant 5, \\\\ x\\geqslant 0\\end{array}\\right.\\).\n" +
+		"\\[\\begin{array}{c|cc}X&1&2\\\\\\hline P&p&q\\end{array}\\]\n" +
+		"函数 \\(f(x)=\\begin{cases}x^2,x\\leqslant 0,-x^2,x>0.\\end{cases}\\).\n" +
+		"行列式 \\(\\left|\\begin{array}{cc}a&b\\\\c&d\\end{array}\\right|\\).\n" +
+		"合法系统 \\(\\begin{cases}x=1,\\\\y=2.\\end{cases}\\).\n" +
+		"\\begin{center}\\begin{tabular}{c|cc}\\(X\\)&\\(1\\)&\\(2\\)\\\\\\hline\\end{tabular}\\end{center}\n" +
+		"\\end{problem}\n"
+	if err := os.WriteFile(path, []byte(input), 0644); err != nil {
+		t.Fatal(err)
+	}
+	var hits []hit
+	if err := scanFile(path, &hits); err != nil {
+		t.Fatal(err)
+	}
+	counts := map[string]int{}
+	for _, h := range hits {
+		counts[h.category]++
+	}
+	if counts["array_environment"] != 3 {
+		t.Fatalf("array_environment hits = %d, want 3; all hits=%#v", counts["array_environment"], hits)
+	}
+	if counts["cases_missing_row_break"] != 1 {
+		t.Fatalf("cases_missing_row_break hits = %d, want 1; all hits=%#v", counts["cases_missing_row_break"], hits)
+	}
+}
+
+func TestScanFileReportsUncontrolledFigureMacrosAndOptionLetterMath(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sample.tex")
+	input := "\\begin{problem}\n" +
+		"正文后\\bitmapinclude{img/a.png}\n" +
+		"\\begin{figure}[h]\\includegraphics{img/b.png}\\captionof{figure}{}\\end{figure}\n" +
+		"故选\\(A\\)。\n" +
+		"\\examfiguregroup{img/c.png}{\\bitmapinclude{img/c.png}}\n" +
+		"\\end{problem}\n"
+	if err := os.WriteFile(path, []byte(input), 0644); err != nil {
+		t.Fatal(err)
+	}
+	var hits []hit
+	if err := scanFile(path, &hits); err != nil {
+		t.Fatal(err)
+	}
+	counts := map[string]int{}
+	for _, h := range hits {
+		counts[h.category]++
+	}
+	if counts["low_level_figure_macro"] != 1 || counts["raw_includegraphics"] != 1 || counts["raw_figure_environment"] != 1 || counts["manual_figure_caption"] != 1 {
+		t.Fatalf("figure macro hits = %#v; all hits=%#v", counts, hits)
+	}
+	if counts["option_letter_in_math"] != 1 {
+		t.Fatalf("option-letter hits = %#v; all hits=%#v", counts, hits)
+	}
+}
+
+func TestScanOptionLetterDoesNotFlagMathematicalVariables(t *testing.T) {
+	if hit := scanOptionLetterUsage("sample.tex", 1, `设点 A，B，C 为顶点，矩阵 \mathrm{A}x=b。`); hit != nil {
+		t.Fatalf("mathematical letters should not be flagged: %#v", hit)
+	}
+	if hit := scanOptionLetterUsage("sample.tex", 2, `答案为 \text{A}`); hit == nil || hit.category != "option_letter_redundant_math" {
+		t.Fatalf("explicit answer letter should be flagged: %#v", hit)
+	}
+}
+
 func findNakedLatinTokens(line string) []string {
 	mode := mathNone
 	return findNakedLatinTokensWithMode(line, &mode)

@@ -3,8 +3,8 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>排版队列控制台</title>
-    <link rel="stylesheet" href="./app.css?v=20260711-operations-console-3">
+    <title>条件括号点修控制台</title>
+    <link rel="stylesheet" href="./app.css?v=20260803-condition-tail">
   </head>
   <body>
     <main class="dashboard-shell">
@@ -12,8 +12,8 @@
         <div class="brand-block">
           <span class="brand-mark" aria-hidden="true"></span>
           <div>
-            <p class="eyebrow">TYPESET OPERATIONS</p>
-            <h1>排版队列控制台</h1>
+            <p class="eyebrow">CONDITION TAIL REPAIR</p>
+            <h1>条件尾注括号点修</h1>
           </div>
         </div>
 
@@ -38,7 +38,7 @@
           <p class="section-label">并发容量</p>
           <div class="capacity-value">
             <strong id="activeCount">-</strong>
-            <span>/ 32</span>
+            <span>/ <b id="maxActive">64</b></span>
           </div>
           <div class="capacity-meta">
             <span><b id="freeSlots">-</b> 空闲</span>
@@ -49,7 +49,7 @@
         <div class="progress-block">
           <div class="progress-head">
             <div>
-              <p class="section-label">最终通过率</p>
+              <p class="section-label">双 PASS 终结率</p>
               <strong id="progressPercent">-</strong>
             </div>
             <span id="progressTotal">-</span>
@@ -60,16 +60,16 @@
             <span id="pendingBar" class="progress-bar__segment progress-bar__segment--pending"></span>
           </div>
           <div class="progress-legend" aria-label="进度明细">
-            <div title="completed：全新代理复审确认无需修改，已进入终态"><i class="legend-dot legend-dot--completed"></i><span>复审通过</span><strong id="processedCount">-</strong></div>
-            <div title="processing：代理正在处理，或修改后正在等待下一轮全新复审"><i class="legend-dot legend-dot--processing"></i><span>处理循环中</span><strong id="processingCount">-</strong></div>
-            <div title="unprocessed：尚未首次派发"><i class="legend-dot legend-dot--pending"></i><span>尚未派发</span><strong id="pendingCount">-</strong></div>
+            <div title="已取得连续两次 PASS"><i class="legend-dot legend-dot--completed"></i><span>已终结</span><strong id="processedCount">-</strong></div>
+            <div title="首轮、修改后复审或第二次 PASS 复审中"><i class="legend-dot legend-dot--processing"></i><span>活跃处理中</span><strong id="processingCount">-</strong></div>
+            <div title="尚未派发或等待补派"><i class="legend-dot legend-dot--pending"></i><span>待派发</span><strong id="pendingCount">-</strong></div>
           </div>
         </div>
       </section>
 
       <section id="syncNotice" class="sync-notice" aria-live="polite">
         <span class="sync-notice__mark" aria-hidden="true"></span>
-        <span id="syncMessage">正在核对 manifest 与 events</span>
+        <span id="syncMessage">正在读取本次流水线快照</span>
       </section>
 
       <section class="toolbar" aria-label="活跃代理筛选">
@@ -81,18 +81,19 @@
           <span>状态</span>
           <select id="statusMode">
             <option value="all">全部活跃</option>
-            <option value="normal">正常</option>
-            <option value="overdue">超时</option>
-            <option value="unknown">未知年龄</option>
+            <option value="first_round">首轮</option>
+            <option value="review_after_change">修改后复审</option>
+            <option value="awaiting_second_pass">等待第二次 PASS</option>
           </select>
         </label>
         <label class="field">
           <span>排序</span>
           <select id="sortMode">
-            <option value="age">年龄降序</option>
-            <option value="path">试卷路径</option>
+            <option value="year">年份从新到旧</option>
+            <option value="pass">连续 PASS</option>
             <option value="round">轮次降序</option>
-            <option value="id">代理名称</option>
+            <option value="path">试卷路径</option>
+            <option value="id">线程 ID</option>
           </select>
         </label>
       </section>
@@ -100,8 +101,8 @@
       <section class="agent-panel" aria-labelledby="agentPanelTitle">
         <div class="panel-head">
           <div>
-            <p class="section-label">ACTIVE AGENTS</p>
-            <h2 id="agentPanelTitle">活跃代理</h2>
+            <p class="section-label">ACTIVE THREADS</p>
+            <h2 id="agentPanelTitle">活跃线程</h2>
           </div>
           <span id="visibleCount">-</span>
         </div>
@@ -110,10 +111,10 @@
           <table>
             <thead>
               <tr>
-                <th>代理</th>
+                <th>线程</th>
                 <th>试卷</th>
                 <th>轮次</th>
-                <th>年龄</th>
+                <th>连续 PASS</th>
                 <th>状态</th>
               </tr>
             </thead>
@@ -131,10 +132,10 @@
         </summary>
         <div class="diagnostic-grid">
           <dl>
-            <div><dt>events active</dt><dd id="eventsActiveCount">-</dd></div>
-            <div><dt>manifest active</dt><dd id="knownActiveCount">-</dd></div>
-            <div><dt>event rows</dt><dd id="eventRowCount">-</dd></div>
-            <div><dt>content papers</dt><dd id="catalogCount">-</dd></div>
+            <div><dt>created threads</dt><dd id="eventsActiveCount">-</dd></div>
+            <div><dt>archived threads</dt><dd id="knownActiveCount">-</dd></div>
+            <div><dt>pass 1 active</dt><dd id="eventRowCount">-</dd></div>
+            <div><dt>worklist papers</dt><dd id="catalogCount">-</dd></div>
             <div><dt>loaded</dt><dd id="loadedAt">-</dd></div>
           </dl>
           <pre id="diffSummary">-</pre>
@@ -142,6 +143,6 @@
       </details>
     </main>
 
-    <script src="./app.js?v=20260711-operations-console"></script>
+    <script src="./app.js?v=20260803-condition-tail-3"></script>
   </body>
 </html>

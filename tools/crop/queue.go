@@ -33,7 +33,7 @@ func main() {
 	manifestPath := flag.String("manifest", "tools/crop/manifest.tsv", "manifest TSV path")
 	eventsPath := flag.String("events", "tools/crop/events.tsv", "events TSV path")
 	worklistPath := flag.String("worklist", "", "worklist TSV (required for queue runs and -init)")
-	maxActive := flag.Int("max-active", 32, "max concurrent agents")
+	maxActive := flag.Int("max-active", 64, "max concurrent agents")
 	staleMin := flag.Int("stale-min", 30, "stale timeout minutes")
 	initFlag := flag.Bool("init", false, "initialize manifest from worklist")
 	syncWorklist := flag.Bool("sync-worklist", false, "append worklist rows missing from an existing manifest")
