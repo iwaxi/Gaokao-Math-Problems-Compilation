@@ -421,8 +421,19 @@ tbody tr:hover { background: #f6f9fc; }
 }
 
 .badge--active { color: var(--green); background: var(--green-soft); }
+.badge--review { color: var(--amber); background: var(--amber-soft); }
+.badge--pass1 { color: var(--blue); background: var(--blue-soft); }
 .badge--overdue { color: var(--red); background: var(--red-soft); }
 .badge--unknown { color: var(--amber); background: var(--amber-soft); }
+
+.pass-streak {
+  color: var(--blue);
+  font-family: "IBM Plex Mono", "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.18em;
+  white-space: nowrap;
+}
 
 .empty-cell {
   height: 110px;
@@ -536,7 +547,7 @@ pre {
   td.agent-cell,
   td.paper-cell { grid-column: 1 / -1; }
   td.round-cell::before { content: "轮次 "; color: var(--muted); }
-  td.age-cell::before { content: "年龄 "; color: var(--muted); }
+  td.age-cell::before { content: "连续 PASS "; color: var(--muted); }
   td.status-cell { justify-self: end; }
   .agent-name,
   .paper-name { white-space: normal; overflow-wrap: anywhere; }
