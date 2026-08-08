@@ -61,11 +61,12 @@
 \begin{problem}
 设三角形 \(ABC\) 中，角 \(A\) 的外角平分线与 \(BC\) 边之延长线交于 \(D\)，与外接圆周交于 \(E\)，则 \( AB\cdot AC=AE\cdot AD \).
 
+\bitmapfigure[max width=0.42\linewidth]{img/1958/guangxi/q5_fig1.png}
+
 \end{problem}
 
 \begin{solution}
 因为 \( \angle BAE=\angle EAF \)，又 \( \angle EAF=\angle DAC \)，所以 \( \angle BAE=\angle DAC \). 又 \( \angle BEA=\angle DCA \).
-\solutionfigure{\bitmapfigure[max width=0.42\linewidth]{img/1958/guangxi/q5_solution_fig1.png}}
 所以 \( \triangle BEA \sim \triangle DCA \)，从而有 \( \frac{AB}{AD}=\frac{AE}{AC} \).
 所以 \( AB\cdot AC=AE\cdot AD \).
 \end{solution}
@@ -79,16 +80,14 @@
 连两圆的联心线 \(OO'\) 并延长之，由对称性知 \(OO'\) 必通过两条外公切线的交点 \(G\).（如图）\(GB\) 与 \( \odot O \) 切于 \(B\)，连 \(OB\)，则 \(OB\) 为 \( \odot O \) 的半径等于 \( a \)，且 \( OB \perp GB \). 过 \(O'\) 作 \( O'C \parallel GB \) 交 \(OB\) 于 \(C\). 则 \( OC=a-b \)，且 \( OC \perp O'C \).
 \solutionfigure{\bitmapfigure[max width=0.34\linewidth]{img/1958/guangxi/q6_solution_fig1.png}}
 因为两圆外切，所以 \( OO'=a+b \). 在直角三角形 \(OCO'\) 中，
-\[
-\sin \angle CO'O=\sin \frac{A}{2}=\frac{OC}{OO'}=\frac{a-b}{a+b}
-\]
+\(\sin \angle CO'O=\sin \frac{A}{2}=\frac{OC}{OO'}=\frac{a-b}{a+b}\).
 又因为 \( \frac{A}{2}<90^\circ \)，所以
 \[
 \cos \frac{A}{2}=\sqrt{1-\sin^{2}\frac{A}{2}}
 =\sqrt{1-\left( \frac{a-b}{a+b} \right)^{2}}
 =\frac{2\sqrt{ab}}{a+b}
 \]
-所以 \(\sin A=2\sin \frac{A}{2}\cos \frac{A}{2}=\frac{4\left( a-b \right)\sqrt{ab}}{\left( a+b \right)^{2}}\)
+所以 \(\sin A=2\sin \frac{A}{2}\cos \frac{A}{2}=\frac{4\left( a-b \right)\sqrt{ab}}{\left( a+b \right)^{2}}\).
 \end{solution}
 
 \begin{problem}
@@ -131,8 +130,20 @@ r&=\frac{\Delta}{p}
 \end{problem}
 
 \begin{solution}
-将原方程两边立方得 \( \left( 4a^{3}+x \right)+\left( 4a^{3}-x \right)+3\sqrt[3]{\left( 4a^{3}+x \right)^{2}\left( 4a^{3}-x \right)}+3\sqrt[3]{\left( 4a^{3}+x \right)\left( 4a^{3}-x \right)^{2}}=8a^{3} \).
-所以 \( 3\sqrt[3]{\left( 4a^{3}+x \right)\left( 4a^{3}-x \right)}\left[ \sqrt[3]{4a^{3}+x}+\sqrt[3]{4a^{3}-x} \right]=0 \).
-将原方程之值代入得 \( 6a\sqrt[3]{\left( 4a^{3}+x \right)\left( 4a^{3}-x \right)}=0 \).
+将原方程两边立方得
+\[
+\begin{gathered}
+\left(4a^{3}+x\right)+\left(4a^{3}-x\right) \\
+\quad+3\sqrt[3]{\left(4a^{3}+x\right)^{2}\left(4a^{3}-x\right)}+3\sqrt[3]{\left(4a^{3}+x\right)\left(4a^{3}-x\right)^{2}}=8a^{3}
+\end{gathered}
+\]
+所以
+\[
+3\sqrt[3]{\left(4a^{3}+x\right)\left(4a^{3}-x\right)}\left[\sqrt[3]{4a^{3}+x}+\sqrt[3]{4a^{3}-x}\right]=0.
+\]
+将原方程之值代入得
+\[
+6a\sqrt[3]{\left(4a^{3}+x\right)\left(4a^{3}-x\right)}=0.
+\]
 而 \( a\ne 0 \)（若 \(a=0\)，则任何 \(x\) 皆满足方程），故有 \( x=\pm 4a^{3} \). 验算之，均满足原方程，所以都是原方程的解.
 \end{solution}
