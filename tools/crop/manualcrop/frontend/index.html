@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <title>人工裁图工作台</title>
+    <link rel="stylesheet" href="/app.css">
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand__index">CR—01</span>
+          <div>
+            <p class="overline">GAOKAO FIGURE WORKBENCH</p>
+            <h1>人工裁图工作台</h1>
+          </div>
+        </div>
+        <div class="topbar__status">
+          <div id="scanStatus" class="scan-status" role="status" aria-live="polite">
+            <span class="scan-status__lamp" aria-hidden="true"></span>
+            <span>等待目录</span>
+          </div>
+          <button id="rescan" class="button button--quiet" type="button">重新检测</button>
+        </div>
+      </header>
+
+      <section id="batchDashboard" class="batch-dashboard" aria-labelledby="batchTitle">
+        <div class="batch-dashboard__lead">
+          <div class="batch-dashboard__title">
+            <div>
+              <p id="batchOverline" class="overline">LUNA CROP QUEUE · LIVE</p>
+              <h2 id="batchTitle">低置信度整卷进度</h2>
+            </div>
+            <span id="batchConnection" class="live-chip is-connecting"><i></i>连接中</span>
+          </div>
+          <div class="batch-progress" aria-label="批处理完成进度">
+            <div class="batch-progress__track"><span id="batchProgress"></span></div>
+            <strong id="batchPercent">0%</strong>
+          </div>
+          <p id="batchUpdated" class="batch-updated">等待队列状态</p>
+        </div>
+        <div class="batch-metrics" aria-label="批处理统计">
+          <div><span>目标试卷</span><strong id="batchTotal">0</strong></div>
+          <div><span>处理中</span><strong id="batchActive">0</strong></div>
+          <div><span>待首轮</span><strong id="batchQueued">0</strong></div>
+          <div><span>待复审</span><strong id="batchReview">0</strong></div>
+          <div class="is-complete"><span>已通过</span><strong id="batchCompleted">0</strong></div>
+          <div class="is-blocked"><span>阻塞</span><strong id="batchBlocked">0</strong></div>
+        </div>
+        <div class="batch-stream">
+          <section aria-labelledby="batchActiveTitle">
+            <div class="section-heading"><span id="batchActiveTitle">ACTIVE THREADS</span></div>
+            <div id="batchActiveList" class="batch-stream__list"><p>暂无活跃线程</p></div>
+          </section>
+          <section aria-labelledby="batchEventsTitle">
+            <div class="section-heading"><span id="batchEventsTitle">RECENT EVENTS</span></div>
+            <div id="batchEvents" class="batch-stream__list"><p>暂无事件</p></div>
+          </section>
+        </div>
+      </section>
+
+      <main class="workbench">
+        <aside id="filters" class="filter-rail" aria-label="图片筛选">
+          <section class="metric-board" aria-label="图片统计">
+            <div><span>全部</span><strong id="statTotal">—</strong></div>
+            <div class="metric-board__risk"><span>待检查</span><strong id="statLow">—</strong></div>
+            <div><span>可靠映射</span><strong id="statMapped">—</strong></div>
+            <div><span>人工处理</span><strong id="statManual">—</strong></div>
+          </section>
+
+          <section class="filter-section">
+            <div class="section-heading">
+              <span>FILTER STACK</span>
+              <button id="clearFilters" type="button">清空</button>
+            </div>
+
+            <label class="switch-field">
+              <input id="filterLow" type="checkbox" checked>
+              <span class="switch-field__track" aria-hidden="true"></span>
+              <span>只看裁边低置信度</span>
+            </label>
+
+            <label class="field">
+              <span>检查目标</span>
+              <select id="filterConfidenceKind">
+                <option value="crop-review" selected>裁边低置信度</option>
+                <option value="trim-only">裁边已通过（字号待定）</option>
+                <option value="trim-passed">人工确认无需再看</option>
+                <option value="">全部待检查</option>
+              </select>
+            </label>
+            <p class="filter-hint">“裁边低置信度”只保留必须人工处理的硬失败；仅字号不确定和背景检测跳过的图片已直接通过。</p>
+
+            <label class="field">
+              <span>搜索路径</span>
+              <input id="filterQuery" type="search" autocomplete="off" placeholder="q17、jiangsu…">
+            </label>
+
+            <label class="field">
+              <span>检测状态</span>
+              <select id="filterStatus"><option value="">全部状态</option></select>
+            </label>
+
+            <label class="field">
+              <span>跳过原因</span>
+              <select id="filterReason"><option value="">全部原因</option></select>
+            </label>
+
+            <div class="field-pair">
+              <label class="field">
+                <span>年份</span>
+                <select id="filterYear"><option value="">全部</option></select>
+              </label>
+              <label class="field">
+                <span>试卷</span>
+                <select id="filterPaper"><option value="">全部</option></select>
+              </label>
+            </div>
+
+            <label class="field">
+              <span>人工状态</span>
+              <select id="filterManual">
+                <option value="">全部</option>
+                <option value="true">已人工处理</option>
+                <option value="false">未人工处理</option>
+              </select>
+            </label>
+          </section>
+
+          <details class="shortcut-card">
+            <summary>键盘操作</summary>
+            <dl>
+              <div><dt>方向键</dt><dd>移动 1 px</dd></div>
+              <div><dt>Shift + 方向键</dt><dd>移动 10 px</dd></div>
+              <div><dt>Enter</dt><dd>保存裁切</dd></div>
+              <div><dt>R</dt><dd>恢复全图框</dd></div>
+              <div><dt>Z</dt><dd>撤销最近保存</dd></div>
+            </dl>
+          </details>
+        </aside>
+
+        <section class="catalog-column" aria-labelledby="catalogTitle">
+          <header class="column-head">
+            <div>
+              <p class="overline">FIGURE INDEX</p>
+              <h2 id="catalogTitle">题图目录</h2>
+            </div>
+            <span id="resultCount" class="result-count">—</span>
+          </header>
+          <div id="catalog" class="catalog-list" aria-live="polite"></div>
+          <footer class="pager">
+            <button id="previousPage" class="button button--quiet" type="button">上一页</button>
+            <span id="pageStatus">—</span>
+            <button id="nextPage" class="button button--quiet" type="button">下一页</button>
+          </footer>
+        </section>
+
+        <section class="editor-column" aria-labelledby="editorTitle">
+          <header class="editor-head">
+            <div class="editor-ident">
+              <p id="selectedMeta" class="overline">NO FIGURE SELECTED</p>
+              <h2 id="editorTitle">选择一张题图开始</h2>
+              <code id="selectedPath">—</code>
+            </div>
+            <div class="editor-tools" role="group" aria-label="画布缩放">
+              <button id="previousImage" type="button">上一张</button>
+              <button id="nextImage" type="button">下一张</button>
+              <button id="zoomOut" type="button" aria-label="缩小">−</button>
+              <button id="fitImage" type="button">适应</button>
+              <button id="zoomIn" type="button" aria-label="放大">＋</button>
+            </div>
+          </header>
+
+          <div class="canvas-stage" id="canvasStage">
+            <canvas id="cropCanvas" tabindex="0" aria-label="裁切画布；拖动创建裁切框"></canvas>
+            <div id="canvasEmpty" class="canvas-empty">
+              <span class="canvas-empty__cross" aria-hidden="true"></span>
+              <strong>尚未选择题图</strong>
+              <span>从左侧目录选择图片</span>
+            </div>
+          </div>
+
+          <div class="editor-console">
+            <section class="coordinate-panel" aria-labelledby="coordinateTitle">
+              <div class="section-heading">
+                <span id="coordinateTitle">CROP COORDINATES</span>
+                <button id="resetCrop" type="button">重置全图</button>
+              </div>
+              <div class="coordinate-grid">
+                <label><span>X1</span><input id="coordX1" type="number" min="0" step="1"></label>
+                <label><span>Y1</span><input id="coordY1" type="number" min="0" step="1"></label>
+                <label><span>X2</span><input id="coordX2" type="number" min="0" step="1"></label>
+                <label><span>Y2</span><input id="coordY2" type="number" min="0" step="1"></label>
+              </div>
+              <div id="cropMetrics" class="crop-metrics">等待图片</div>
+              <label class="width-field">
+                <span>成稿宽度</span>
+                <input id="widthCM" type="number" min="0.5" max="17" step="0.1">
+                <em>cm</em>
+              </label>
+            </section>
+
+            <section class="preview-panel" aria-labelledby="previewTitle">
+              <div class="section-heading"><span id="previewTitle">LIVE PREVIEW</span></div>
+              <div class="preview-frame"><canvas id="cropPreview" aria-label="裁后预览"></canvas></div>
+              <p id="imageWarning" class="image-warning" hidden></p>
+            </section>
+
+            <section class="action-panel">
+              <button id="trimPass" class="button button--pass button--wide" type="button" disabled>白边可接受，跳过</button>
+              <button id="undoCrop" class="button button--quiet button--wide" type="button" disabled>撤销上一版</button>
+              <button id="saveCrop" class="button button--accent button--wide" type="button" disabled>确认并覆盖成稿</button>
+            </section>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <dialog id="confirmDialog" class="confirm-dialog">
+      <form method="dialog">
+        <p class="overline">ATOMIC REPLACE</p>
+        <h2>确认覆盖成稿？</h2>
+        <dl id="confirmDetails"></dl>
+        <p>原图会先进入本地撤销历史；保存失败不会改动成稿。</p>
+        <div class="dialog-actions">
+          <button class="button button--quiet" value="cancel">取消</button>
+          <button id="confirmSave" class="button button--accent" value="confirm">确认保存</button>
+        </div>
+      </form>
+    </dialog>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <script src="/app.js"></script>
+  </body>
+</html>
