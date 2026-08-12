@@ -22,7 +22,12 @@ func main() {
 	if err != nil {
 		exitError(fmt.Errorf("decode report: %w", err))
 	}
-	decision, err := threadreport.Parse(string(report), phase)
+	decision, err := threadreport.ParseWithSolutionBaseline(
+		string(report),
+		phase,
+		".",
+		"tools/typeset/events.tsv",
+	)
 	if err != nil {
 		exitError(err)
 	}

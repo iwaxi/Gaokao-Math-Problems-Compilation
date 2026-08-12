@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <title>Luna/xhigh 独立详细解答 · 实时控制台</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%231763a6'/%3E%3Cpath d='M9 8h14v3H9zm0 6h14v3H9zm0 6h9v3H9z' fill='white'/%3E%3C/svg%3E">
+    <link rel="stylesheet" href="./app.css?v=20260810-live-background">
+  </head>
+  <body>
+    <main class="dashboard-shell">
+      <header class="topbar">
+        <div class="brand-block">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <div>
+            <p class="eyebrow">DIRECT SOLUTION WRITING · LIVE</p>
+            <h1 id="campaignTitle">Luna/xhigh 独立详细解答</h1>
+          </div>
+        </div>
+
+        <div class="topbar__right">
+          <div class="live-state" id="liveState" aria-live="polite">
+            <span class="live-state__dot" aria-hidden="true"></span>
+            <span id="loadStatus">正在读取</span>
+          </div>
+          <label class="auto-refresh" title="每 2 秒自动刷新，后台保持运行">
+            <input id="autoRefresh" type="checkbox" checked>
+            <span>2 秒实时刷新</span>
+          </label>
+          <div class="topbar__actions">
+            <button id="refreshBtn" class="button button--primary" type="button">立即刷新</button>
+            <button id="copyBtn" class="button" type="button">复制摘要</button>
+          </div>
+        </div>
+      </header>
+
+      <section class="overview-panel" aria-label="Campaign 概览">
+        <div class="capacity-block">
+          <p class="section-label">并发水位</p>
+          <div class="capacity-value">
+            <strong id="activeCount">-</strong>
+            <span>/ <b id="maxActive">64</b></span>
+          </div>
+          <div class="capacity-meta">
+            <span><b id="freeSlots">-</b> 空闲</span>
+            <span><b id="capacityPercent">-</b> 占用</span>
+          </div>
+        </div>
+
+        <div class="progress-block">
+          <div class="progress-head">
+            <div>
+              <p class="section-label">整卷结论率</p>
+              <strong id="resolutionPercent">-</strong>
+            </div>
+            <span id="progressTotal">-</span>
+          </div>
+          <div class="progress-bar" role="img" aria-label="试卷处理进度">
+            <span id="completedBar" class="progress-bar__segment progress-bar__segment--completed"></span>
+            <span id="blockedBar" class="progress-bar__segment progress-bar__segment--blocked"></span>
+            <span id="activeBar" class="progress-bar__segment progress-bar__segment--active"></span>
+            <span id="queuedBar" class="progress-bar__segment progress-bar__segment--queued"></span>
+          </div>
+          <div class="progress-legend" aria-label="进度明细">
+            <div><i class="legend-dot legend-dot--completed"></i><span>复审通过</span><strong id="completedCount">-</strong></div>
+            <div><i class="legend-dot legend-dot--blocked"></i><span>硬阻塞</span><strong id="blockedCount">-</strong></div>
+            <div><i class="legend-dot legend-dot--active"></i><span>活动中</span><strong id="activeLegendCount">-</strong></div>
+            <div><i class="legend-dot legend-dot--queued"></i><span>待派发</span><strong id="queuedCount">-</strong></div>
+          </div>
+        </div>
+
+        <dl class="metric-rail">
+          <div>
+            <dt>待补详细解答</dt>
+            <dd id="gapCount">-</dd>
+          </div>
+          <div>
+            <dt>解答记录卷数</dt>
+            <dd id="provenanceCount">-</dd>
+          </div>
+          <div>
+            <dt>修改/复审回合</dt>
+            <dd id="completeEventCount">-</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section id="syncNotice" class="sync-notice" aria-live="polite">
+        <span class="sync-notice__mark" aria-hidden="true"></span>
+        <span id="syncMessage">正在读取实时队列</span>
+      </section>
+
+      <section class="toolbar" aria-label="活动线程筛选">
+        <label class="field field--search">
+          <span>搜索</span>
+          <input id="searchInput" type="search" autocomplete="off" placeholder="线程、试卷路径、来源 PDF 或年份">
+        </label>
+        <label class="field">
+          <span>阶段</span>
+          <select id="phaseMode">
+            <option value="all">全部阶段</option>
+            <option value="initial">首轮撰写</option>
+            <option value="fresh_review">全新复审</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>排序</span>
+          <select id="sortMode">
+            <option value="year">年份从新到旧</option>
+            <option value="age">运行时间降序</option>
+            <option value="round">内容轮次降序</option>
+            <option value="path">试卷路径</option>
+            <option value="id">线程 ID</option>
+          </select>
+        </label>
+      </section>
+
+      <section class="agent-panel" aria-labelledby="agentPanelTitle">
+        <div class="panel-head">
+          <div>
+            <p class="section-label">ACTIVE TASKS</p>
+            <h2 id="agentPanelTitle">活动线程</h2>
+          </div>
+          <span id="visibleCount">-</span>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>线程</th>
+                <th>试卷</th>
+                <th>缺口</th>
+                <th>内容轮次（尝试/未验收）</th>
+                <th>阶段</th>
+                <th>运行时间</th>
+              </tr>
+            </thead>
+            <tbody id="agentRows">
+              <tr><td colspan="6" class="empty-cell">正在读取</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="secondary-grid" aria-label="阻塞与审计事件">
+        <article class="list-panel">
+          <div class="panel-head">
+            <div>
+              <p class="section-label">HARD BLOCKS</p>
+              <h2>客观硬阻塞</h2>
+            </div>
+            <span id="blockedPanelCount">-</span>
+          </div>
+          <ul id="blockedRows" class="blocked-list">
+            <li class="empty-list">正在读取</li>
+          </ul>
+        </article>
+
+        <article class="list-panel">
+          <div class="panel-head">
+            <div>
+              <p class="section-label">AUDIT STREAM</p>
+              <h2>最近事件</h2>
+            </div>
+            <span id="eventPanelCount">-</span>
+          </div>
+          <ul id="eventRows" class="event-list">
+            <li class="empty-list">正在读取</li>
+          </ul>
+        </article>
+      </section>
+
+      <details class="diagnostics">
+        <summary>
+          <span>数据诊断</span>
+          <span id="diagnosticSummary">-</span>
+        </summary>
+        <div class="diagnostic-grid">
+          <dl>
+            <div><dt>原始清单</dt><dd id="originalWorklist">-</dd></div>
+            <div><dt>过滤清单</dt><dd id="filteredWorklist">-</dd></div>
+            <div><dt>activate</dt><dd id="activateEvents">-</dd></div>
+            <div><dt>pass</dt><dd id="passEvents">-</dd></div>
+            <div><dt>block</dt><dd id="blockEvents">-</dd></div>
+            <div><dt>本页读取</dt><dd id="loadedAt">-</dd></div>
+          </dl>
+          <pre id="diffSummary">-</pre>
+        </div>
+      </details>
+    </main>
+
+    <script src="./app.js?v=20260812-direct-solutions"></script>
+  </body>
+</html>
