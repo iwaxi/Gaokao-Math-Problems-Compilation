@@ -6,22 +6,14 @@
 /.superpowers/
 
 # LaTeX 构建产物
-/Compilation.aux
-/Compilation.fdb_latexmk
-/Compilation.fls
-/Compilation.log
-/Compilation.toc
-/Compilation.xdv
-/Compilation.synctex.gz
-/Compilation.pdf
-/Compilation-answer.aux
-/Compilation-answer.fdb_latexmk
-/Compilation-answer.fls
-/Compilation-answer.log
-/Compilation-answer.toc
-/Compilation-answer.xdv
-/Compilation-answer.synctex.gz
-/Compilation-answer.pdf
+*.aux
+*.fdb_latexmk
+*.fls
+*.log
+*.toc
+*.xdv
+*.synctex.gz
+*.pdf
 /missfont.log
 
 # 发布分支不收录的开发资料
