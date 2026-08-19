@@ -6,21 +6,34 @@
 /.superpowers/
 
 # LaTeX 构建产物
-/Compilation.aux
-/Compilation.fdb_latexmk
-/Compilation.fls
-/Compilation.log
-/Compilation.toc
-/Compilation.xdv
-/Compilation.synctex.gz
-/Compilation-answer.aux
-/Compilation-answer.fdb_latexmk
-/Compilation-answer.fls
-/Compilation-answer.log
-/Compilation-answer.toc
-/Compilation-answer.xdv
-/Compilation-answer.synctex.gz
-/missfont.log
+*.pdf
+
+# 编译中间产物
+*.aux
+*.fdb_latexmk
+*.fls
+*.log
+*.out
+*.toc
+*.nav
+*.snm
+*.bbl
+*.blg
+*.idx
+*.ilg
+*.ind
+*.lof
+*.lot
+*.brf
+*.dvi
+*.xdv
+
+# 同步与临时文件
+*.synctex
+*.synctex.gz
+*.synctex(busy)
+*.tmp
+*.bak
 
 # 发布分支不收录的开发资料
 /AGENTS.md
